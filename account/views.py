@@ -551,7 +551,7 @@ def myaccount(request):
         'section' : 'dashboard',
     }
     return render(request,
-                'account/dashboard.html',
+                'account/myaccount.html',
                 context)
 
 

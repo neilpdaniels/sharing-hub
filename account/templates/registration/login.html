@@ -26,6 +26,55 @@
         cursor: pointer;
     }
     .password-toggle:focus { outline: 2px solid #2ec4b6; outline-offset: 2px; border-radius: 4px; }
+    .sh-social-options {
+        display: flex;
+        flex-direction: column;
+        gap: .7rem;
+        margin: .25rem 0 .85rem;
+    }
+    .sh-social-options .sh-social-btn {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        min-height: 52px;
+        margin: 0 !important;
+        padding: .75rem 3rem !important;
+        border: 1.5px solid #d9dee3 !important;
+        border-radius: 10px !important;
+        background: #fff !important;
+        color: #3c4043 !important;
+        font-size: .95rem;
+        font-weight: 700;
+        line-height: 1.25;
+        letter-spacing: 0;
+        text-decoration: none;
+        text-transform: uppercase;
+    }
+    .sh-social-options .sh-social-btn:hover,
+    .sh-social-options .sh-social-btn:focus {
+        background: #f8f9fa !important;
+        border-color: #b8c0c8 !important;
+        color: #202124 !important;
+    }
+    .sh-social-options .sh-social-btn--apple {
+        background: #000 !important;
+        border-color: #000 !important;
+        color: #fff !important;
+    }
+    .sh-social-options .sh-social-btn--apple:hover,
+    .sh-social-options .sh-social-btn--apple:focus {
+        background: #242424 !important;
+        border-color: #242424 !important;
+        color: #fff !important;
+    }
+    .sh-social-btn-icon {
+        position: absolute;
+        left: 1.1rem;
+        font-size: 1.2rem;
+        line-height: 1;
+    }
 </style>
 {% endblock %}
 
@@ -66,19 +115,22 @@
             </form>
 
             {% if google_sign_in_enabled or apple_sign_in_enabled %}
-            <div style="display:flex; align-items:center; gap:.75rem; margin:1rem 0; color:#71808c; font-size:.9rem;">
+            <div style="display:flex; align-items:center; gap:.75rem; margin:1rem 0 .5rem; color:#71808c; font-size:.9rem;">
                 <span style="height:1px; background:#dce3e7; flex:1;"></span><span>or</span><span style="height:1px; background:#dce3e7; flex:1;"></span>
             </div>
+            <div class="sh-social-options">
             {% if apple_sign_in_enabled %}
-            <a class="btn btn-dark btn-block" href="{% url 'apple_login' %}{% if next %}?next={{ next|urlencode }}{% endif %}">
-                <i class="fab fa-apple" aria-hidden="true"></i> Continue with Apple
+            <a class="btn sh-social-btn sh-social-btn--apple" href="{% url 'apple_login' %}{% if next %}?next={{ next|urlencode }}{% endif %}">
+                <i class="fab fa-apple sh-social-btn-icon" aria-hidden="true"></i> Continue with Apple
             </a>
             {% endif %}
             {% if google_sign_in_enabled %}
-            <a class="btn btn-outline-secondary btn-block" href="{% url 'google_login' %}{% if next %}?next={{ next|urlencode }}{% endif %}">
+            <a class="btn sh-social-btn sh-social-btn--google" href="{% url 'google_login' %}{% if next %}?next={{ next|urlencode }}{% endif %}">
+                <i class="fab fa-google sh-social-btn-icon" aria-hidden="true"></i>
                 Continue with Google
             </a>
             {% endif %}
+            </div>
             {% endif %}
 
             <p class="sh-auth-hint" style="margin-top:.9rem;">

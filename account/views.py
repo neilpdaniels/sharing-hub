@@ -266,7 +266,7 @@ def apple_login(request):
 def _apple_callback_error(request, message, level=messages.error):
     level(request, message)
     response = redirect('login')
-    response.delete_cookie('apple_oauth_state', samesite='None', secure=True)
+    response.delete_cookie('apple_oauth_state', samesite='None')
     return response
 
 
@@ -361,7 +361,7 @@ def apple_callback(request):
         'apple_onboarding' if not Profile.objects.filter(user=user).exists()
         else next_url
     )
-    response.delete_cookie('apple_oauth_state', samesite='None', secure=True)
+    response.delete_cookie('apple_oauth_state', samesite='None')
     return response
 
 

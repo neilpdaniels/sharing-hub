@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from django.db import models
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -104,6 +106,26 @@ class SocialIdentity(models.Model):
     last_used_at = models.DateTimeField(auto_now=True)
     class Meta:
         constraints = [models.UniqueConstraint(fields=('provider', 'provider_subject'), name='unique_social_provider_subject')]
+
+
+class SocialLinkChallenge(models.Model):
+    """Short-lived email proof used to attach a social login to an account."""
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    provider = models.CharField(max_length=16, choices=SocialIdentity.PROVIDER_CHOICES)
+    provider_subject = models.CharField(max_length=255)
+    provider_email = models.EmailField()
+    verification_code_hash = models.CharField(max_length=128)
+    return_path = models.CharField(max_length=500, blank=True)
+    expires_at = models.DateTimeField(db_index=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    resend_count = models.PositiveSmallIntegerField(default=0)
+    last_sent_at = models.DateTimeField()
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=('user', 'provider', 'created_at'))]
 
 class RegistrationVerification(models.Model):
     email = models.EmailField(db_index=True)

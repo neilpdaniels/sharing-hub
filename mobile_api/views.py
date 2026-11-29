@@ -31,6 +31,13 @@ from account.apple_auth import (
 )
 from account.forms import UserRegistrationStartForm, UserRegistrationVerifyForm
 from account.models import PaymentMethod, Profile, SocialIdentity
+from account.social_linking import (
+    SocialLinkChallengeError,
+    mask_email,
+    resend_social_link_challenge,
+    start_social_link_challenge,
+    verify_social_link_challenge,
+)
 from account.services import RegistrationService
 from account.tasks import send_registration_verification_email
 from account.profanity import contains_blocked_word
@@ -547,7 +554,25 @@ class MobileGoogleSignInView(APIView):
             payload['onboarding_required'] = not Profile.objects.filter(user=identity.user).exists()
             return Response(payload)
         if User.objects.filter(email__iexact=email).exists():
-            return Response({'detail': 'An account with this email already exists. Sign in with your existing method, then link Google from account settings.', 'account_link_required': True}, status=status.HTTP_409_CONFLICT)
+            try:
+                challenge, user = start_social_link_challenge(
+                    provider=SocialIdentity.PROVIDER_GOOGLE,
+                    subject=subject,
+                    email=email,
+                )
+            except SocialLinkChallengeError as exc:
+                return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            if challenge is not None:
+                return Response({
+                    'detail': f'We sent a verification code to {mask_email(user.email)}.',
+                    'social_link_required': True,
+                    'account_link_required': True,
+                    'challenge_id': str(challenge.id),
+                    'masked_email': mask_email(user.email),
+                }, status=status.HTTP_409_CONFLICT)
+            payload = _mobile_auth_payload(user)
+            payload['onboarding_required'] = not Profile.objects.filter(user=user).exists()
+            return Response(payload, status=status.HTTP_200_OK)
         base = re.sub(r'[^a-zA-Z0-9_]+', '', email.split('@', 1)[0])[:120] or 'member'
         username = base
         while User.objects.filter(username=username).exists():
@@ -583,11 +608,26 @@ class MobileAppleSignInView(APIView):
                 first_name=request.data.get('first_name', ''),
                 last_name=request.data.get('last_name', ''),
             )
-        except AppleEmailConflict as exc:
-            return Response(
-                {'detail': str(exc), 'account_link_required': True},
-                status=status.HTTP_409_CONFLICT,
-            )
+        except AppleEmailConflict:
+            try:
+                challenge, user = start_social_link_challenge(
+                    provider=SocialIdentity.PROVIDER_APPLE,
+                    subject=str(claims['sub']),
+                    email=claims['email'],
+                )
+            except SocialLinkChallengeError as link_exc:
+                return Response({'detail': str(link_exc)}, status=status.HTTP_400_BAD_REQUEST)
+            if challenge is not None:
+                return Response({
+                    'detail': f'We sent a verification code to {mask_email(user.email)}.',
+                    'social_link_required': True,
+                    'account_link_required': True,
+                    'challenge_id': str(challenge.id),
+                    'masked_email': mask_email(user.email),
+                }, status=status.HTTP_409_CONFLICT)
+            payload = _mobile_auth_payload(user)
+            payload['onboarding_required'] = not Profile.objects.filter(user=user).exists()
+            return Response(payload, status=status.HTTP_200_OK)
         except AppleIdentityError as exc:
             return Response(
                 {'detail': str(exc)},
@@ -600,6 +640,38 @@ class MobileAppleSignInView(APIView):
             payload,
             status=status.HTTP_200_OK if not payload['onboarding_required'] else status.HTTP_201_CREATED,
         )
+
+
+class MobileSocialLinkVerifyView(APIView):
+    permission_classes = (AllowAny,)
+
+    def post(self, request, *args, **kwargs):
+        challenge_id = request.data.get('challenge_id')
+        code = request.data.get('code', '')
+        try:
+            user, _return_path = verify_social_link_challenge(challenge_id, code)
+        except SocialLinkChallengeError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        payload = _mobile_auth_payload(user)
+        payload['onboarding_required'] = not Profile.objects.filter(user=user).exists()
+        return Response(
+            payload,
+            status=status.HTTP_200_OK if not payload['onboarding_required'] else status.HTTP_201_CREATED,
+        )
+
+
+class MobileSocialLinkResendView(APIView):
+    permission_classes = (AllowAny,)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            challenge = resend_social_link_challenge(request.data.get('challenge_id'))
+        except SocialLinkChallengeError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({
+            'detail': f'A new code was sent to {mask_email(challenge.user.email)}.',
+            'masked_email': mask_email(challenge.user.email),
+        })
 
 
 class MobileSocialProfileOnboardingView(APIView):

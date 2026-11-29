@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 
 import '../models/auth_models.dart';
+import '../services/api_client.dart';
 import '../services/auth_repository.dart';
 import '../widgets/google_g_icon.dart';
+import '../widgets/social_link_code_dialog.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({
@@ -419,7 +421,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
       if (!mounted) return;
       Navigator.of(context).pop<AuthSession>(session);
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      final handled = await _handleSocialLinkError(e, 'Google');
+      if (!handled && mounted) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _googleBusy = false);
     }
@@ -437,10 +440,37 @@ class _RegisterScreenState extends State<RegisterScreen> {
       if (!mounted) return;
       Navigator.of(context).pop<AuthSession>(session);
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      final handled = await _handleSocialLinkError(e, 'Apple');
+      if (!handled && mounted) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _appleBusy = false);
     }
+  }
+
+  Future<bool> _handleSocialLinkError(Object error, String provider) async {
+    if (error is! ApiException ||
+        error.statusCode != 409 ||
+        error.data?['social_link_required'] != true) {
+      return false;
+    }
+    final challengeId = error.data?['challenge_id']?.toString();
+    if (challengeId == null || !mounted) return false;
+    final session = await showSocialLinkCodeDialog(
+      context: context,
+      provider: provider,
+      challengeId: challengeId,
+      maskedEmail: error.data?['masked_email']?.toString() ?? 'your email',
+      onVerify: (code) => widget.authRepository.verifySocialLink(
+        challengeId: challengeId,
+        code: code,
+      ),
+      onResend: () =>
+          widget.authRepository.resendSocialLinkCode(challengeId: challengeId),
+    );
+    if (session != null && mounted) {
+      Navigator.of(context).pop<AuthSession>(session);
+    }
+    return true;
   }
 
   @override

@@ -5,6 +5,7 @@ import '../models/auth_models.dart';
 import '../services/api_client.dart';
 import '../theme.dart';
 import '../widgets/google_g_icon.dart';
+import '../widgets/social_link_code_dialog.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
@@ -20,6 +21,8 @@ class LoginScreen extends StatefulWidget {
     this.onRegistered,
     this.onGoogleSignIn,
     this.onAppleSignIn,
+    this.onVerifySocialLink,
+    this.onResendSocialLink,
   });
 
   final Future<void> Function(String login, String password) onLogin;
@@ -33,6 +36,9 @@ class LoginScreen extends StatefulWidget {
   final Future<void> Function(AuthSession session)? onRegistered;
   final Future<AuthSession> Function()? onGoogleSignIn;
   final Future<AuthSession> Function()? onAppleSignIn;
+  final Future<AuthSession> Function(String challengeId, String code)?
+  onVerifySocialLink;
+  final Future<void> Function(String challengeId)? onResendSocialLink;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -114,7 +120,8 @@ class _LoginScreenState extends State<LoginScreen> {
       final session = await signIn();
       await widget.onRegistered?.call(session);
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      final handled = await _handleSocialLinkError(e, 'Google');
+      if (!handled && mounted) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _googleBusy = false);
     }
@@ -131,10 +138,35 @@ class _LoginScreenState extends State<LoginScreen> {
       final session = await signIn();
       await widget.onRegistered?.call(session);
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      final handled = await _handleSocialLinkError(e, 'Apple');
+      if (!handled && mounted) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _appleBusy = false);
     }
+  }
+
+  Future<bool> _handleSocialLinkError(Object error, String provider) async {
+    if (error is! ApiException ||
+        error.statusCode != 409 ||
+        error.data?['social_link_required'] != true) {
+      return false;
+    }
+    final challengeId = error.data?['challenge_id']?.toString();
+    final verify = widget.onVerifySocialLink;
+    final resend = widget.onResendSocialLink;
+    if (challengeId == null || verify == null || resend == null || !mounted) {
+      return false;
+    }
+    final session = await showSocialLinkCodeDialog(
+      context: context,
+      provider: provider,
+      challengeId: challengeId,
+      maskedEmail: error.data?['masked_email']?.toString() ?? 'your email',
+      onVerify: (code) => verify(challengeId, code),
+      onResend: () => resend(challengeId),
+    );
+    if (session != null) await widget.onRegistered?.call(session);
+    return true;
   }
 
   Future<void> _openRegister() async {

@@ -30,6 +30,34 @@ def send_registration_verification_email(email, code, resume_link):
 
 
 @shared_task
+def send_social_link_verification_email(email, code, provider):
+    """Email a one-time code before attaching a social login to an account."""
+    provider_name = 'Apple' if provider == 'apple' else 'Google'
+    try:
+        send_branded_email(
+            subject=f'Confirm linking {provider_name} to Rentalution',
+            recipient=email,
+            heading=f'Link {provider_name} sign-in',
+            intro=(
+                f'Use this verification code to link your {provider_name} account '
+                f'to your existing Rentalution account: {code}. It expires in 10 minutes.'
+            ),
+            steps=[
+                'Enter this code on the sign-in screen you just opened.',
+                'If you did not start this request, ignore this email.',
+            ],
+        )
+    except Exception as exc:
+        record_site_failure(
+            f'{provider_name} account-link verification email failed',
+            details=f'Failed to send a {provider_name} link verification email.',
+            exception=exc,
+            context={'email': email},
+        )
+        raise
+
+
+@shared_task
 def process_profile_image(profile_id):
     """
     Async task to process and resize profile images.

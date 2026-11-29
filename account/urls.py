@@ -33,6 +33,7 @@ urlpatterns = [
     path('apple/login/', views.apple_login, name='apple_login'),
     path('apple/callback/', views.apple_callback, name='apple_callback'),
     path('apple/onboarding/', views.apple_onboarding, name='apple_onboarding'),
+    path('social/link/<uuid:challenge_id>/', views.social_link_verify, name='social_link_verify'),
     path('', include('django.contrib.auth.urls')),
     path('register/', views.register, name='register'),
     path('register/address-lookup/', views.address_lookup, name='address_lookup'),

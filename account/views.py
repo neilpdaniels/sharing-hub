@@ -58,6 +58,14 @@ from .forms import (
     UserRegistrationVerifyForm,
 )
 from .models import PaymentMethod, Profile, RegistrationVerification, SocialIdentity
+from .models import SocialLinkChallenge
+from .social_linking import (
+    SocialLinkChallengeError,
+    mask_email,
+    resend_social_link_challenge,
+    start_social_link_challenge,
+    verify_social_link_challenge,
+)
 from .services import RegistrationService
 from .tasks import send_random_mail
 from .tokens import account_activation_token
@@ -205,8 +213,19 @@ def google_callback(request):
         identity.save(update_fields=['provider_email', 'last_used_at'])
         user = identity.user
     elif User.objects.filter(email__iexact=email).exists():
-        messages.error(request, 'An account already uses this email. Sign in with your existing method before linking Google.')
-        return redirect('login')
+        try:
+            challenge, user = start_social_link_challenge(
+                provider=SocialIdentity.PROVIDER_GOOGLE,
+                subject=subject,
+                email=email,
+                return_path=next_url,
+            )
+        except SocialLinkChallengeError as exc:
+            messages.error(request, str(exc))
+            return redirect('login')
+        if challenge is not None:
+            messages.info(request, f'We sent a code to {mask_email(user.email)} to confirm linking Google.')
+            return redirect('social_link_verify', challenge_id=challenge.id)
     else:
         user = User.objects.create_user(
             username=_google_username(email),
@@ -348,8 +367,22 @@ def apple_callback(request):
             first_name=first_name,
             last_name=last_name,
         )
-    except AppleEmailConflict as exc:
-        return _apple_callback_error(request, str(exc))
+    except AppleEmailConflict:
+        try:
+            challenge, user = start_social_link_challenge(
+                provider=SocialIdentity.PROVIDER_APPLE,
+                subject=str(claims['sub']),
+                email=claims['email'],
+                return_path=state_data.get('next') or reverse('myaccount'),
+            )
+        except SocialLinkChallengeError as link_exc:
+            return _apple_callback_error(request, str(link_exc))
+        if challenge is not None:
+            messages.info(request, f'We sent a code to {mask_email(user.email)} to confirm linking Apple.')
+            response = redirect('social_link_verify', challenge_id=challenge.id)
+            response.delete_cookie('apple_oauth_state', samesite='None')
+            return response
+        # A concurrent login may have linked this exact identity already.
     except AppleIdentityError as exc:
         return _apple_callback_error(request, str(exc))
 
@@ -373,6 +406,47 @@ def google_onboarding(request):
 @login_required
 def apple_onboarding(request):
     return _social_onboarding(request, 'Apple')
+
+
+def social_link_verify(request, challenge_id):
+    """Require inbox access before attaching an identity to an existing user."""
+    challenge = SocialLinkChallenge.objects.filter(pk=challenge_id).first()
+    if challenge is None or challenge.consumed_at or challenge.expires_at <= timezone.now():
+        messages.error(request, 'This linking request has expired. Start sign-in again.')
+        return redirect('login')
+
+    if request.method == 'POST' and request.POST.get('resend'):
+        try:
+            challenge = resend_social_link_challenge(challenge_id)
+            messages.success(request, f'A new code was sent to {mask_email(challenge.user.email)}.')
+        except SocialLinkChallengeError as exc:
+            messages.error(request, str(exc))
+        return redirect('social_link_verify', challenge_id=challenge.id)
+
+    if request.method == 'POST':
+        try:
+            user, return_path = verify_social_link_challenge(
+                challenge_id,
+                request.POST.get('code', ''),
+            )
+        except SocialLinkChallengeError as exc:
+            messages.error(request, str(exc))
+        else:
+            login(request, user)
+            if not Profile.objects.filter(user=user).exists():
+                return redirect(
+                    'apple_onboarding' if challenge.provider == SocialIdentity.PROVIDER_APPLE
+                    else 'google_onboarding'
+                )
+            if not _is_safe_relative_path(return_path):
+                return_path = reverse('myaccount')
+            return redirect(return_path)
+
+    return render(request, 'account/social_link_verify.html', {
+        'challenge': challenge,
+        'provider_name': 'Apple' if challenge.provider == SocialIdentity.PROVIDER_APPLE else 'Google',
+        'masked_email': mask_email(challenge.user.email),
+    })
 
 
 def _social_onboarding(request, provider):

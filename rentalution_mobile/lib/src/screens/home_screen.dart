@@ -2529,6 +2529,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             onAppleSignIn: widget.authRepository.appleSignInAvailable
                 ? widget.authRepository.signInWithApple
                 : null,
+            onVerifySocialLink: (challengeId, code) => widget.authRepository
+                .verifySocialLink(challengeId: challengeId, code: code),
+            onResendSocialLink: (challengeId) => widget.authRepository
+                .resendSocialLinkCode(challengeId: challengeId),
             onRegistered: widget.onRegistered,
             onOpenPasswordReset: () async {
               final onOpenPasswordReset = widget.onOpenPasswordReset;

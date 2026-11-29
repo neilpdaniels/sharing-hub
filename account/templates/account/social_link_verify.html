@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% load bootstrap4 %}
+
+{% block title %}Confirm {{ provider_name }} sign-in{% endblock %}
+{% block page_header %}{% endblock %}
+
+{% block content %}
+<div class="sh-auth-wrap"><div class="sh-auth-card">
+  <div class="sh-auth-header">
+    <span class="sh-emoji">✉️</span>
+    <h1>Confirm your account</h1>
+    <p>We found a Rentalution account for {{ masked_email }}. Enter the code we emailed you to link {{ provider_name }} sign-in and continue.</p>
+  </div>
+  <div class="sh-auth-body">
+    <form method="post" novalidate>
+      {% csrf_token %}
+      <div class="form-group">
+        <label for="social-link-code">Email verification code</label>
+        <input id="social-link-code" class="form-control" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" required autofocus>
+      </div>
+      <button type="submit" class="sh-btn-cta">Verify and continue</button>
+    </form>
+    <form method="post" style="margin-top:.75rem">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-link" name="resend" value="1">Send a new code</button>
+    </form>
+    <p class="sh-auth-hint">The code expires in 10 minutes. If you didn’t start this request, you can close this page.</p>
+  </div>
+</div></div>
+{% endblock %}

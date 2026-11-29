@@ -93,6 +93,28 @@ class AuthRepository {
     return session;
   }
 
+  Future<AuthSession> verifySocialLink({
+    required String challengeId,
+    required String code,
+  }) async {
+    final json = await _apiClient.postJson('/auth/social/link/verify/', {
+      'challenge_id': challengeId,
+      'code': code,
+    });
+    final session = AuthSession.fromJson(json);
+    await _tokenStore.saveTokens(
+      accessToken: session.accessToken,
+      refreshToken: session.refreshToken,
+    );
+    return session;
+  }
+
+  Future<void> resendSocialLinkCode({required String challengeId}) async {
+    await _apiClient.postJson('/auth/social/link/resend/', {
+      'challenge_id': challengeId,
+    });
+  }
+
   Future<Map<String, dynamic>> completeSocialProfile({
     required String accessToken,
     required Map<String, dynamic> profile,

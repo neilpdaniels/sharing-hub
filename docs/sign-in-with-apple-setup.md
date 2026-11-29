@@ -2,6 +2,8 @@
 
 The app uses the existing explicit identity-linking policy: Apple identities are matched by Apple's stable subject ID. A verified email that already belongs to a different Rentalution account is not linked automatically.
 
+When a verified Apple or Google email already belongs to a Rentalution account but that provider identity is not linked, web and mobile sign-in request a short-lived verification code sent to the existing account email. The identity is attached only after the code is confirmed. Codes expire after 10 minutes, allow five attempts, and support up to three rate-limited resends.
+
 ## Apple Developer account
 
 The primary App ID is `com.rentalution.mobile`, with **Sign in with Apple** enabled. The iOS target carries the matching entitlement and capability metadata.

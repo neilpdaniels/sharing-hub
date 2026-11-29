@@ -216,37 +216,62 @@ class ApiClient {
     if (parsed is Map<String, dynamic>) {
       final detail = parsed['detail'];
       if (detail != null) {
-        throw ApiException(detail.toString());
+        throw ApiException(
+          detail.toString(),
+          statusCode: response.statusCode,
+          data: parsed,
+        );
       }
 
       final nonFieldErrors = parsed['non_field_errors'];
       if (nonFieldErrors != null) {
-        throw ApiException(nonFieldErrors.toString());
+        throw ApiException(
+          nonFieldErrors.toString(),
+          statusCode: response.statusCode,
+          data: parsed,
+        );
       }
 
       final error = parsed['error'];
       if (error != null) {
-        throw ApiException(error.toString());
+        throw ApiException(
+          error.toString(),
+          statusCode: response.statusCode,
+          data: parsed,
+        );
       }
 
       final message = parsed['message'];
       if (message != null) {
-        throw ApiException(message.toString());
+        throw ApiException(
+          message.toString(),
+          statusCode: response.statusCode,
+          data: parsed,
+        );
       }
 
       if (parsed.isNotEmpty) {
-        throw ApiException(parsed.toString());
+        throw ApiException(
+          parsed.toString(),
+          statusCode: response.statusCode,
+          data: parsed,
+        );
       }
     }
 
-    throw ApiException('Request failed with status ${response.statusCode}.');
+    throw ApiException(
+      'Request failed with status ${response.statusCode}.',
+      statusCode: response.statusCode,
+    );
   }
 }
 
 class ApiException implements Exception {
-  ApiException(this.message);
+  ApiException(this.message, {this.statusCode, this.data});
 
   final String message;
+  final int? statusCode;
+  final Map<String, dynamic>? data;
 
   @override
   String toString() => message;

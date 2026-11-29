@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 
 import '../models/auth_models.dart';
 import '../services/api_client.dart';
 import '../theme.dart';
+import '../widgets/google_g_icon.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
@@ -16,6 +18,8 @@ class LoginScreen extends StatefulWidget {
     this.onOpenRegister,
     this.onOpenPasswordReset,
     this.onRegistered,
+    this.onGoogleSignIn,
+    this.onAppleSignIn,
   });
 
   final Future<void> Function(String login, String password) onLogin;
@@ -27,6 +31,8 @@ class LoginScreen extends StatefulWidget {
   final Future<AuthSession?> Function()? onOpenRegister;
   final Future<void> Function()? onOpenPasswordReset;
   final Future<void> Function(AuthSession session)? onRegistered;
+  final Future<AuthSession> Function()? onGoogleSignIn;
+  final Future<AuthSession> Function()? onAppleSignIn;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -40,6 +46,8 @@ class _LoginScreenState extends State<LoginScreen> {
   String? _error;
   bool _serverUnavailable = false;
   bool _autoBiometricAttempted = false;
+  bool _googleBusy = false;
+  bool _appleBusy = false;
 
   @override
   void initState() {
@@ -92,6 +100,40 @@ class _LoginScreenState extends State<LoginScreen> {
             ? 'Cannot contact Rentalution servers'
             : e.toString();
       });
+    }
+  }
+
+  Future<void> _submitGoogle() async {
+    final signIn = widget.onGoogleSignIn;
+    if (signIn == null || widget.busy || _googleBusy) return;
+    setState(() {
+      _error = null;
+      _googleBusy = true;
+    });
+    try {
+      final session = await signIn();
+      await widget.onRegistered?.call(session);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _googleBusy = false);
+    }
+  }
+
+  Future<void> _submitApple() async {
+    final signIn = widget.onAppleSignIn;
+    if (signIn == null || widget.busy || _appleBusy) return;
+    setState(() {
+      _error = null;
+      _appleBusy = true;
+    });
+    try {
+      final session = await signIn();
+      await widget.onRegistered?.call(session);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _appleBusy = false);
     }
   }
 
@@ -303,6 +345,32 @@ class _LoginScreenState extends State<LoginScreen> {
                         )
                       : const Text('Sign in'),
                 ),
+                if (widget.onGoogleSignIn != null) ...[
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: widget.busy || _googleBusy || _appleBusy
+                        ? null
+                        : _submitGoogle,
+                    icon: const GoogleGIcon(),
+                    label: Text(
+                      _googleBusy ? 'Connecting…' : 'Continue with Google',
+                    ),
+                  ),
+                ],
+                if (widget.onAppleSignIn != null) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 48,
+                    child: SignInWithAppleButton(
+                      onPressed: _appleBusy || _googleBusy || widget.busy
+                          ? null
+                          : _submitApple,
+                      style: SignInWithAppleButtonStyle.black,
+                      text: _appleBusy ? 'Signing in' : 'Continue with Apple',
+                      borderRadius: const BorderRadius.all(Radius.circular(8)),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 TextButton(
                   onPressed: widget.busy ? null : _openRegister,

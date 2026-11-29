@@ -23,6 +23,12 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenRefreshView
 
+from account.apple_auth import (
+    AppleEmailConflict,
+    AppleIdentityError,
+    get_or_create_apple_user,
+    verify_apple_identity_token,
+)
 from account.forms import UserRegistrationStartForm, UserRegistrationVerifyForm
 from account.models import PaymentMethod, Profile, SocialIdentity
 from account.services import RegistrationService
@@ -513,7 +519,10 @@ class MobileGoogleSignInView(APIView):
 
     def post(self, request, *args, **kwargs):
         token = (request.data.get('id_token') or '').strip()
-        audiences = getattr(settings, 'GOOGLE_OAUTH_MOBILE_CLIENT_IDS', ())
+        audiences = set(getattr(settings, 'GOOGLE_OAUTH_MOBILE_CLIENT_IDS', ()))
+        web_client_id = getattr(settings, 'GOOGLE_OAUTH_WEB_CLIENT_ID', '').strip()
+        if web_client_id:
+            audiences.add(web_client_id)
         if not audiences:
             return Response({'detail': 'Google sign-in is not configured.'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         if not token:
@@ -549,6 +558,48 @@ class MobileGoogleSignInView(APIView):
         payload = _mobile_auth_payload(user)
         payload['onboarding_required'] = True
         return Response(payload, status=status.HTTP_201_CREATED)
+
+
+class MobileAppleSignInView(APIView):
+    permission_classes = (AllowAny,)
+
+    def post(self, request, *args, **kwargs):
+        identity_token = (request.data.get('identity_token') or '').strip()
+        nonce = (request.data.get('nonce') or '').strip()
+        if not identity_token or not nonce:
+            return Response(
+                {'detail': 'Apple identity token and nonce are required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            claims = verify_apple_identity_token(
+                identity_token,
+                audience=settings.APPLE_IOS_CLIENT_ID,
+                nonce=nonce,
+            )
+            user, _created = get_or_create_apple_user(
+                str(claims['sub']),
+                claims['email'],
+                first_name=request.data.get('first_name', ''),
+                last_name=request.data.get('last_name', ''),
+            )
+        except AppleEmailConflict as exc:
+            return Response(
+                {'detail': str(exc), 'account_link_required': True},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except AppleIdentityError as exc:
+            return Response(
+                {'detail': str(exc)},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        payload = _mobile_auth_payload(user)
+        payload['onboarding_required'] = not Profile.objects.filter(user=user).exists()
+        return Response(
+            payload,
+            status=status.HTTP_200_OK if not payload['onboarding_required'] else status.HTTP_201_CREATED,
+        )
 
 
 class MobileSocialProfileOnboardingView(APIView):
@@ -628,11 +679,11 @@ class MobileSocialMobileVerificationSendView(APIView):
             raise ValidationError('Complete your profile before verifying your mobile number.')
 
         if profile.mobile_verified:
-            return Response({'detail': 'Mobile number is already verified.'})
+            return Response({'detail': 'Mobile number is already verified.', 'verified': True})
         if not getattr(settings, 'MOBILE_VERIFICATION_ENABLED', True):
             profile.mobile_verified = True
             profile.save(update_fields=['mobile_verified'])
-            return Response({'detail': 'Mobile verification is disabled in this environment.'})
+            return Response({'detail': 'Mobile verification is disabled in this environment.', 'verified': True})
 
         from common.phone_utils import format_to_e164
         e164_number = format_to_e164(profile.mobile_number)
@@ -650,7 +701,7 @@ class MobileSocialMobileVerificationSendView(APIView):
                 {'detail': 'Could not send verification SMS right now. Please try again.'},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
-        return Response({'detail': 'Verification code sent by SMS.'}, status=status.HTTP_202_ACCEPTED)
+        return Response({'detail': 'Verification code sent by SMS.', 'verified': False}, status=status.HTTP_202_ACCEPTED)
 
 
 class MobileSocialMobileVerificationCheckView(APIView):
@@ -1101,6 +1152,10 @@ class MobileMeView(APIView):
 
         if profile is not None:
             payload['profile'] = ProfileSummarySerializer(profile).data
+        payload['onboarding_required'] = (
+            profile is None
+            and request.user.social_identities.exists()
+        )
 
         return Response(payload, status=status.HTTP_200_OK)
 
@@ -1414,6 +1469,7 @@ class MobileAppConfigView(APIView):
         service_fee = get_rentalution_fee_reference()
         return Response({
             'stripe_publishable_key': getattr(settings, 'STRIPE_CONNECT_PUBLIC_KEY', ''),
+            'google_sign_in_server_client_id': getattr(settings, 'GOOGLE_OAUTH_WEB_CLIENT_ID', ''),
             'long_term_rentals_enabled': settings.LONG_TERM_RENTALS_ENABLED,
             'max_rental_days': get_max_rental_days(),
             'service_fee_bands': [

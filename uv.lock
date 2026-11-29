@@ -2,12 +2,12 @@ version = 1
 revision = 3
 requires-python = ">=3.11"
 resolution-markers = [
-    "python_full_version == '3.13.*'",
     "python_full_version >= '3.14' and sys_platform == 'win32'",
     "python_full_version >= '3.14' and sys_platform != 'win32'",
+    "python_full_version == '3.13.*'",
     "python_full_version == '3.12.*' and sys_platform == 'win32'",
-    "python_full_version < '3.12' and sys_platform == 'win32'",
     "python_full_version == '3.12.*' and sys_platform != 'win32'",
+    "python_full_version < '3.12' and sys_platform == 'win32'",
     "python_full_version < '3.12' and sys_platform != 'win32'",
 ]
 
@@ -2949,9 +2949,9 @@ name = "numpy"
 version = "2.5.3"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version == '3.13.*'",
     "python_full_version >= '3.14' and sys_platform == 'win32'",
     "python_full_version >= '3.14' and sys_platform != 'win32'",
+    "python_full_version == '3.13.*'",
     "python_full_version == '3.12.*' and sys_platform == 'win32'",
     "python_full_version == '3.12.*' and sys_platform != 'win32'",
 ]
@@ -4557,6 +4557,7 @@ dependencies = [
     { name = "lazy-object-proxy" },
     { name = "pillow" },
     { name = "psycopg2" },
+    { name = "pyjwt", extra = ["crypto"] },
     { name = "pymemcache" },
     { name = "python-memcached" },
     { name = "qrcode" },
@@ -4605,6 +4606,7 @@ requires-dist = [
     { name = "lazy-object-proxy", specifier = ">=1.12.0" },
     { name = "pillow", specifier = ">=12.1.0" },
     { name = "psycopg2", specifier = ">=2.9.11" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10.1" },
     { name = "pymemcache", specifier = ">=4.0.0" },
     { name = "python-memcached", specifier = ">=1.62" },
     { name = "qrcode", specifier = ">=8.0" },

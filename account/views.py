@@ -31,6 +31,7 @@ from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.views import View
+from django.views.decorators.csrf import csrf_exempt
 
 # Local apps
 from common.helpers import is_profile_kyc_verified
@@ -39,6 +40,13 @@ from common.security import verify_turnstile_token
 from .profanity import username_contains_blocked_word
 from .avatar_generation import AvatarGenerationError, generate_avatar_with_replicate
 from .avatar_presets import build_random_avatar_content, normalize_avatar_options
+from .apple_auth import (
+    AppleEmailConflict,
+    AppleIdentityError,
+    create_apple_client_secret,
+    get_or_create_apple_user,
+    verify_apple_identity_token,
+)
 from .forms import (
     AvatarEditForm,
     LoginForm,
@@ -77,6 +85,7 @@ class TurnstileLoginView(auth_views.LoginView):
             settings.GOOGLE_OAUTH_WEB_CLIENT_ID
             and settings.GOOGLE_OAUTH_WEB_CLIENT_SECRET
         )
+        context['apple_sign_in_enabled'] = settings.APPLE_WEB_SIGN_IN_ENABLED
         return context
 
     def form_valid(self, form):
@@ -220,9 +229,154 @@ def google_callback(request):
     return redirect(next_url)
 
 
+def apple_login(request):
+    """Start Apple's website sign-in and bind the callback to this browser."""
+    if not settings.APPLE_WEB_SIGN_IN_ENABLED:
+        return HttpResponseNotFound()
+
+    next_url = request.GET.get('next') or reverse('myaccount')
+    if not _is_safe_relative_path(next_url):
+        next_url = reverse('myaccount')
+    nonce = secrets.token_urlsafe(32)
+    state = signing.dumps(
+        {'nonce': nonce, 'next': next_url},
+        salt='account.apple.login',
+    )
+    query = urlencode({
+        'client_id': settings.APPLE_SERVICE_ID,
+        'redirect_uri': settings.APPLE_WEB_REDIRECT_URI,
+        'response_type': 'code',
+        'response_mode': 'form_post',
+        'scope': 'name email',
+        'state': state,
+        'nonce': nonce,
+    })
+    response = redirect(f'https://appleid.apple.com/auth/authorize?{query}')
+    response.set_cookie(
+        'apple_oauth_state',
+        state,
+        max_age=600,
+        httponly=True,
+        secure=True,
+        samesite='None',
+    )
+    return response
+
+
+def _apple_callback_error(request, message, level=messages.error):
+    level(request, message)
+    response = redirect('login')
+    response.delete_cookie('apple_oauth_state', samesite='None', secure=True)
+    return response
+
+
+@csrf_exempt
+def apple_callback(request):
+    """Consume Apple's cross-site form_post and establish the web session."""
+    if request.method != 'POST':
+        return HttpResponseNotFound()
+    if not settings.APPLE_WEB_SIGN_IN_ENABLED:
+        return HttpResponseNotFound()
+
+    state = (request.POST.get('state') or '').strip()
+    cookie_state = request.COOKIES.get('apple_oauth_state', '')
+    if not state or not cookie_state or not secrets.compare_digest(state, cookie_state):
+        return _apple_callback_error(
+            request,
+            'Apple sign-in expired or could not be verified. Please try again.',
+        )
+    try:
+        state_data = signing.loads(state, salt='account.apple.login', max_age=600)
+    except signing.BadSignature:
+        return _apple_callback_error(
+            request,
+            'Apple sign-in expired or could not be verified. Please try again.',
+        )
+
+    if request.POST.get('error'):
+        return _apple_callback_error(
+            request,
+            'Apple sign-in was cancelled.',
+            level=messages.info,
+        )
+
+    code = (request.POST.get('code') or '').strip()
+    if not code:
+        return _apple_callback_error(request, 'Apple did not return an authorization code.')
+
+    try:
+        token_response = requests.post(
+            'https://appleid.apple.com/auth/token',
+            data={
+                'client_id': settings.APPLE_SERVICE_ID,
+                'client_secret': create_apple_client_secret(),
+                'code': code,
+                'grant_type': 'authorization_code',
+                'redirect_uri': settings.APPLE_WEB_REDIRECT_URI,
+            },
+            timeout=10,
+        )
+        token_response.raise_for_status()
+        id_token = token_response.json().get('id_token', '')
+        claims = verify_apple_identity_token(
+            id_token,
+            audience=settings.APPLE_SERVICE_ID,
+            nonce=state_data['nonce'],
+        )
+    except Exception:
+        logger.warning('Apple web sign-in verification failed.', exc_info=True)
+        return _apple_callback_error(
+            request,
+            'Apple sign-in could not be verified. Please try again.',
+        )
+
+    apple_user_data = {}
+    try:
+        apple_user_data = json.loads(request.POST.get('user') or '{}')
+    except (TypeError, ValueError):
+        pass
+    if not isinstance(apple_user_data, dict):
+        apple_user_data = {}
+    name_data = apple_user_data.get('name') or {}
+    first_name = name_data.get('firstName', '') if isinstance(name_data, dict) else ''
+    last_name = name_data.get('lastName', '') if isinstance(name_data, dict) else ''
+
+    try:
+        user, _created = get_or_create_apple_user(
+            str(claims['sub']),
+            claims['email'],
+            first_name=first_name,
+            last_name=last_name,
+        )
+    except AppleEmailConflict as exc:
+        return _apple_callback_error(request, str(exc))
+    except AppleIdentityError as exc:
+        return _apple_callback_error(request, str(exc))
+
+    login(request, user)
+    next_url = state_data.get('next') or reverse('myaccount')
+    if not _is_safe_relative_path(next_url):
+        next_url = reverse('myaccount')
+    response = redirect(
+        'apple_onboarding' if not Profile.objects.filter(user=user).exists()
+        else next_url
+    )
+    response.delete_cookie('apple_oauth_state', samesite='None', secure=True)
+    return response
+
+
 @login_required
 def google_onboarding(request):
-    """Collect Rentalution-only details Google cannot verify."""
+    return _social_onboarding(request, 'Google')
+
+
+@login_required
+def apple_onboarding(request):
+    return _social_onboarding(request, 'Apple')
+
+
+def _social_onboarding(request, provider):
+    """Collect Rentalution-only profile details a social provider cannot verify."""
     profile = Profile.objects.filter(user=request.user).first()
     if profile:
         return redirect('myaccount')
@@ -230,11 +384,15 @@ def google_onboarding(request):
     if request.method == 'POST' and form.is_valid():
         profile = form.save(commit=False)
         profile.user = request.user
-        profile.email_confirmed = True
+        profile.email_confirmed = request.user.social_identities.exists()
         profile.save()
-        messages.success(request, 'Your Google email is verified. Please verify your mobile number next.')
+        messages.success(request, f'Your {provider} email is verified. Please verify your mobile number next.')
         return redirect('mobile_verify')
-    return render(request, 'account/google_onboarding.html', {'form': form})
+    return render(
+        request,
+        'account/social_onboarding.html',
+        {'form': form, 'provider': provider},
+    )
 
 
 class TurnstilePasswordResetView(auth_views.PasswordResetView):

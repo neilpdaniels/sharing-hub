@@ -5,6 +5,7 @@ import 'models/auth_models.dart';
 import 'models/transaction_models.dart';
 import 'screens/home_screen.dart';
 import 'screens/password_reset_screen.dart';
+import 'screens/social_profile_onboarding_screen.dart';
 import 'screens/transaction_detail_screen.dart';
 import 'services/api_client.dart';
 import 'services/account_repository.dart';
@@ -228,6 +229,11 @@ class _RentalutionMobileAppState extends State<RentalutionMobileApp>
       return;
     }
 
+    if (session?.onboardingRequired == true) {
+      await _onRegistered(session!);
+      return;
+    }
+
     setState(() {
       _session = session;
       _hasSavedSession = session != null;
@@ -287,6 +293,21 @@ class _RentalutionMobileAppState extends State<RentalutionMobileApp>
   Future<void> _onRegistered(AuthSession session) async {
     if (!mounted) {
       return;
+    }
+
+    if (session.onboardingRequired) {
+      final navigator = _navigatorKey.currentState;
+      if (navigator == null) return;
+      final completed = await navigator.push<AuthSession>(
+        MaterialPageRoute(
+          builder: (_) => SocialProfileOnboardingScreen(
+            authRepository: widget.authRepository,
+            session: session,
+          ),
+        ),
+      );
+      if (!mounted || completed == null) return;
+      session = completed;
     }
 
     setState(() {

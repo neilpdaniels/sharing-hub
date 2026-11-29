@@ -53,12 +53,14 @@ class AuthSession {
     required this.refreshToken,
     required this.user,
     this.profile,
+    this.onboardingRequired = false,
   });
 
   final String accessToken;
   final String refreshToken;
   final UserSummary user;
   final ProfileSummary? profile;
+  final bool onboardingRequired;
 
   factory AuthSession.fromJson(Map<String, dynamic> json) {
     final profileJson = json['profile'];
@@ -69,6 +71,7 @@ class AuthSession {
       profile: profileJson is Map<String, dynamic>
           ? ProfileSummary.fromJson(profileJson)
           : null,
+      onboardingRequired: json['onboarding_required'] as bool? ?? false,
     );
   }
 }

@@ -2279,24 +2279,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     ThemeMode mode,
     String label,
     IconData icon,
-  ) =>
-      PopupMenuItem<ThemeMode>(
-        value: mode,
-        child: Row(
-          children: [
-            Icon(icon, size: 20),
-            const SizedBox(width: 12),
-            Text(label),
-          ],
-        ),
-      );
+  ) => PopupMenuItem<ThemeMode>(
+    value: mode,
+    child: Row(
+      children: [Icon(icon, size: 20), const SizedBox(width: 12), Text(label)],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     if (!widget.privacyNoticeAccepted) {
-      return LegalAcceptanceScreen(
-        onAccept: widget.onAcceptPrivacyNotice,
-      );
+      return LegalAcceptanceScreen(onAccept: widget.onAcceptPrivacyNotice);
     }
 
     final appLogoAsset = widget.isDarkMode
@@ -2348,16 +2341,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   'System',
                   Icons.brightness_auto,
                 ),
-                _appearanceMenuItem(
-                  ThemeMode.light,
-                  'Light',
-                  Icons.light_mode,
-                ),
-                _appearanceMenuItem(
-                  ThemeMode.dark,
-                  'Dark',
-                  Icons.dark_mode,
-                ),
+                _appearanceMenuItem(ThemeMode.light, 'Light', Icons.light_mode),
+                _appearanceMenuItem(ThemeMode.dark, 'Dark', Icons.dark_mode),
               ],
             ),
             if (_showFilterDrawerAction)
@@ -2528,11 +2513,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             onOpenRegister: () async {
               return Navigator.of(context).push<AuthSession>(
                 MaterialPageRoute(
-                  builder: (_) =>
-                      RegisterScreen(authRepository: widget.authRepository),
+                  builder: (_) => RegisterScreen(
+                    authRepository: widget.authRepository,
+                    enableGoogleSignIn:
+                        widget.authRepository.googleSignInAvailable,
+                    enableAppleSignIn:
+                        widget.authRepository.appleSignInAvailable,
+                  ),
                 ),
               );
             },
+            onGoogleSignIn: widget.authRepository.googleSignInAvailable
+                ? widget.authRepository.signInWithGoogle
+                : null,
+            onAppleSignIn: widget.authRepository.appleSignInAvailable
+                ? widget.authRepository.signInWithApple
+                : null,
             onRegistered: widget.onRegistered,
             onOpenPasswordReset: () async {
               final onOpenPasswordReset = widget.onOpenPasswordReset;

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% load bootstrap4 %}
+
+{% block title %}Complete your profile{% endblock %}
+{% block page_header %}{% endblock %}
+
+{% block content %}
+<div class="sh-auth-wrap"><div class="sh-auth-card">
+  <div class="sh-auth-header"><span class="sh-emoji">👋</span><h1>Almost there</h1><p>{{ provider }} verified your email. We need a few Rentalution details.</p></div>
+  <div class="sh-auth-body">
+    <form method="post" novalidate>
+      {% csrf_token %}
+      {% bootstrap_form form %}
+      <button type="submit" class="sh-btn-cta">Continue</button>
+    </form>
+  </div>
+</div></div>
+{% endblock %}
+
+{% block domready %}
+(function () {
+  var postcode = document.getElementById('id_postcode');
+  if (!postcode) return;
+
+  postcode.setAttribute('autocomplete', 'postal-code');
+  postcode.setAttribute('autocapitalize', 'characters');
+  postcode.setAttribute('spellcheck', 'false');
+  postcode.setAttribute('maxlength', '8');
+  postcode.setAttribute('placeholder', 'e.g. SW1A 1AA');
+
+  postcode.addEventListener('input', function () {
+    var compact = postcode.value.toUpperCase().replace(/\s/g, '');
+    postcode.value = compact.length > 3
+      ? compact.slice(0, -3) + ' ' + compact.slice(-3)
+      : compact;
+  });
+}());
+{% endblock %}

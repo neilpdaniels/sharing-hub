@@ -132,6 +132,19 @@ GOOGLE_OAUTH_WEB_REDIRECT_URI = os.environ.get(
     'GOOGLE_OAUTH_WEB_REDIRECT_URI',
     f"{SITE_URL.rstrip('/')}/account/google/callback/",
 ).strip()
+APPLE_TEAM_ID = os.environ.get('APPLE_TEAM_ID', '').strip()
+APPLE_KEY_ID = os.environ.get('APPLE_KEY_ID', '').strip()
+APPLE_PRIVATE_KEY = os.environ.get('APPLE_PRIVATE_KEY', '').replace('\\n', '\n').strip()
+APPLE_SERVICE_ID = os.environ.get('APPLE_SERVICE_ID', '').strip()
+APPLE_IOS_CLIENT_ID = os.environ.get('APPLE_IOS_CLIENT_ID', 'com.rentalution.mobile').strip()
+APPLE_WEB_REDIRECT_URI = os.environ.get(
+    'APPLE_WEB_REDIRECT_URI',
+    f"{SITE_URL.rstrip('/')}/account/apple/callback/",
+).strip()
+APPLE_WEB_SIGN_IN_ENABLED = bool(
+    APPLE_TEAM_ID and APPLE_KEY_ID and APPLE_PRIVATE_KEY
+    and APPLE_SERVICE_ID and APPLE_WEB_REDIRECT_URI
+)
 LONG_TERM_RENTALS_ENABLED = os.environ.get('LONG_TERM_RENTALS_ENABLED', '0').strip().lower() in {
     '1', 'true', 'yes', 'on',
 }

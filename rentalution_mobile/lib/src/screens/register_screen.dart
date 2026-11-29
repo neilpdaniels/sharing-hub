@@ -2,14 +2,23 @@ import 'dart:math';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 
 import '../models/auth_models.dart';
 import '../services/auth_repository.dart';
+import '../widgets/google_g_icon.dart';
 
 class RegisterScreen extends StatefulWidget {
-  const RegisterScreen({super.key, required this.authRepository});
+  const RegisterScreen({
+    super.key,
+    required this.authRepository,
+    this.enableGoogleSignIn = false,
+    this.enableAppleSignIn = false,
+  });
 
   final AuthRepository authRepository;
+  final bool enableGoogleSignIn;
+  final bool enableAppleSignIn;
 
   @override
   State<RegisterScreen> createState() => _RegisterScreenState();
@@ -52,6 +61,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _password2Controller = TextEditingController();
 
   bool _busy = false;
+  bool _googleBusy = false;
+  bool _appleBusy = false;
   int _registrationStep = 0; // 0=details, 1=avatar, 2=verify
   bool _legalAccepted = false;
   String? _error;
@@ -396,6 +407,42 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
   }
 
+  Future<void> _registerWithGoogle() async {
+    if (_busy || _googleBusy) return;
+    setState(() {
+      _googleBusy = true;
+      _error = null;
+      _info = null;
+    });
+    try {
+      final session = await widget.authRepository.signInWithGoogle();
+      if (!mounted) return;
+      Navigator.of(context).pop<AuthSession>(session);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _googleBusy = false);
+    }
+  }
+
+  Future<void> _registerWithApple() async {
+    if (_busy || _googleBusy || _appleBusy) return;
+    setState(() {
+      _appleBusy = true;
+      _error = null;
+      _info = null;
+    });
+    try {
+      final session = await widget.authRepository.signInWithApple();
+      if (!mounted) return;
+      Navigator.of(context).pop<AuthSession>(session);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _appleBusy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -422,8 +469,37 @@ class _RegisterScreenState extends State<RegisterScreen> {
               _buildVerifyStage()
             else if (_registrationStep == 1)
               _buildAvatarStage()
-            else
+            else ...[
+              if (widget.enableAppleSignIn) ...[
+                SizedBox(
+                  height: 48,
+                  child: SignInWithAppleButton(
+                    onPressed: _busy || _googleBusy || _appleBusy
+                        ? null
+                        : _registerWithApple,
+                    style: SignInWithAppleButtonStyle.black,
+                    text: _appleBusy ? 'Signing in' : 'Continue with Apple',
+                    borderRadius: const BorderRadius.all(Radius.circular(8)),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (widget.enableGoogleSignIn) ...[
+                OutlinedButton.icon(
+                  onPressed: _busy || _googleBusy || _appleBusy
+                      ? null
+                      : _registerWithGoogle,
+                  icon: const GoogleGIcon(),
+                  label: Text(
+                    _googleBusy ? 'Connecting…' : 'Continue with Google',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Center(child: Text('or create an account with email')),
+                const SizedBox(height: 8),
+              ],
               _buildStartStage(),
+            ],
             if (_info != null) ...[
               const SizedBox(height: 12),
               Text(_info!, style: const TextStyle(color: Colors.green)),
@@ -488,26 +564,26 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     _checkingUsername
                         ? Icons.hourglass_top
                         : _usernameAvailable == true
-                            ? Icons.check_circle_outline
-                            : Icons.error_outline,
+                        ? Icons.check_circle_outline
+                        : Icons.error_outline,
                     size: 16,
                     color: _checkingUsername
                         ? Theme.of(context).colorScheme.primary
                         : _usernameAvailable == true
-                            ? Colors.green
-                            : Colors.red,
+                        ? Colors.green
+                        : Colors.red,
                   ),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       _usernameHint!,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: _checkingUsername
-                                ? Theme.of(context).colorScheme.primary
-                                : _usernameAvailable == true
-                                    ? Colors.green
-                                    : Colors.red,
-                          ),
+                        color: _checkingUsername
+                            ? Theme.of(context).colorScheme.primary
+                            : _usernameAvailable == true
+                            ? Colors.green
+                            : Colors.red,
+                      ),
                     ),
                   ),
                 ],
@@ -689,68 +765,55 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     DropdownMenuItem(value: 'tongue', child: Text('Tongue')),
                   ], (v) => setState(() => _avatarMouth = v!)),
                   const SizedBox(height: 10),
-                  _avatarRow(
-                    'Clothing',
-                    _avatarClothing,
-                    const [
-                      DropdownMenuItem(value: 'hoodie', child: Text('Hoodie')),
-                      DropdownMenuItem(
-                        value: 'graphicShirt',
-                        child: Text('Graphic shirt'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'overall',
-                        child: Text('Overall'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'shirtCrewNeck',
-                        child: Text('Crew neck'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'shirtVNeck',
-                        child: Text('V-neck'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'blazerAndShirt',
-                        child: Text('Blazer & shirt'),
-                      ),
-                    ],
-                    (v) => setState(() => _avatarClothing = v!),
-                  ),
+                  _avatarRow('Clothing', _avatarClothing, const [
+                    DropdownMenuItem(value: 'hoodie', child: Text('Hoodie')),
+                    DropdownMenuItem(
+                      value: 'graphicShirt',
+                      child: Text('Graphic shirt'),
+                    ),
+                    DropdownMenuItem(value: 'overall', child: Text('Overall')),
+                    DropdownMenuItem(
+                      value: 'shirtCrewNeck',
+                      child: Text('Crew neck'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'shirtVNeck',
+                      child: Text('V-neck'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'blazerAndShirt',
+                      child: Text('Blazer & shirt'),
+                    ),
+                  ], (v) => setState(() => _avatarClothing = v!)),
                   const SizedBox(height: 10),
-                  _avatarRow(
-                    'Accessories',
-                    _avatarAccessories,
-                    const [
-                      DropdownMenuItem(value: 'none', child: Text('None')),
-                      DropdownMenuItem(
-                        value: 'round',
-                        child: Text('Round glasses'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'prescription01',
-                        child: Text('Prescription 1'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'prescription02',
-                        child: Text('Prescription 2'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'wayfarers',
-                        child: Text('Wayfarers'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'sunglasses',
-                        child: Text('Sunglasses'),
-                      ),
-                      DropdownMenuItem(value: 'kurt', child: Text('Kurt')),
-                      DropdownMenuItem(
-                        value: 'eyepatch',
-                        child: Text('Eyepatch'),
-                      ),
-                    ],
-                    (v) => setState(() => _avatarAccessories = v!),
-                  ),
+                  _avatarRow('Accessories', _avatarAccessories, const [
+                    DropdownMenuItem(value: 'none', child: Text('None')),
+                    DropdownMenuItem(
+                      value: 'round',
+                      child: Text('Round glasses'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'prescription01',
+                      child: Text('Prescription 1'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'prescription02',
+                      child: Text('Prescription 2'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'wayfarers',
+                      child: Text('Wayfarers'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'sunglasses',
+                      child: Text('Sunglasses'),
+                    ),
+                    DropdownMenuItem(value: 'kurt', child: Text('Kurt')),
+                    DropdownMenuItem(
+                      value: 'eyepatch',
+                      child: Text('Eyepatch'),
+                    ),
+                  ], (v) => setState(() => _avatarAccessories = v!)),
                 ],
               ),
             ),

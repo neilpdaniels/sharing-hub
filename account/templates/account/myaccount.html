@@ -2,9 +2,18 @@
 
 {% block title %}My account{% endblock %}
 
+{% block styles %}
+<style>
+    .account-payout-card {
+        max-width: 900px;
+    }
+</style>
+{% endblock %}
+
 {% block content %}
-    <h1>My account</h1>
-    <section class="card mb-3">
+<div class="col-12">
+    <h1 class="mb-4">My account</h1>
+    <section class="card mb-3 account-payout-card">
         <div class="card-body">
             <h2 class="h5">Lender payouts</h2>
             {% if request.user.profile.stripe_connect_transfers_enabled %}
@@ -18,4 +27,5 @@
             {% endif %}
         </div>
     </section>
+</div>
 {% endblock %}

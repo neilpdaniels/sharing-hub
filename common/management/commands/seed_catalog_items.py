@@ -40,7 +40,7 @@ def category_description(title, strapline, followup):
 def product_item(name, description=None, attributes=None, extra_categories=None):
     return {
         'name': name,
-        'description': description or f'{name}. Ready to hire.',
+        'description': description or '',
         'attributes': attributes or {},
         'extra_categories': extra_categories or [],
     }
@@ -53,13 +53,13 @@ def make_products(names, suffix):
             products.append(
                 product_item(
                     item['name'],
-                    item.get('description', f"{item['name']}. Ready to hire."),
+                    item.get('description', ''),
                     item.get('attributes'),
                     item.get('extra_categories'),
                 )
             )
         else:
-            products.append(product_item(item, f'{item}. Ready to hire.'))
+            products.append(product_item(item))
     return products
 
 
@@ -71,7 +71,7 @@ def attributed_products(rows, suffix):
         for index, value in enumerate(row[1:], start=1):
             if value:
                 attrs[index] = value
-        products.append(product_item(name, f'{name}. Ready to hire.', attrs))
+        products.append(product_item(name, '', attrs))
     return products
 
 

@@ -11,6 +11,7 @@ Run these commands from the repository root unless stated otherwise. The scripts
 | `./run_rentalution_mobile` | Starts the Flutter mobile app using the `dev` flavor. Displays a numbered device menu for connected USB Android devices, wireless Android devices, and Linux desktop. | `./run_rentalution_mobile` |
 | `./run_rentalution_mobile_dev` | Starts the Flutter app using the `dev` flavor without a device menu. Loads `.rentalution_mobile.dev.env` when present and defaults to the MagicDNS host `neil-laptop` when `API_BASE_URL` is not set. | `./run_rentalution_mobile_dev` |
 | `./run_rentalution_mobile_prod` | Starts the Flutter app using the `prod` flavor in release mode. Loads `.rentalution_mobile.prod.env` when present and defaults to `https://rentalution.co.uk/api/v1`. | `./run_rentalution_mobile_prod` |
+| `./build_rentalution_mobile` | Builds the production Android App Bundle, iOS IPA, or both for store testing. Loads `.rentalution_mobile.prod.env` and securely prompts for `STRIPE_CONNECT_PUBLIC_KEY` if needed. | `./build_rentalution_mobile [android|ios|both]` |
 | `./run_payout_browser_tests` | Installs Playwright Chromium if needed, then runs real-browser website payout-gate regression tests against a disposable Django database. | `./run_payout_browser_tests` |
 | `./run_mobile_integration_tests` | Runs Flutter integration tests on a selected emulator/device; set `FLUTTER_DEVICE_ID` to avoid an interactive device choice. | `FLUTTER_DEVICE_ID=<device-id> ./run_mobile_integration_tests` |
 
@@ -78,6 +79,7 @@ available. Both devices must be on the same network unless using a tunnel.
 | --- | --- | --- |
 | `./run_seed_catalog_items` | Runs the Django `seed_catalog_items` management command using the local settings by default. | `./run_seed_catalog_items [options]` |
 | `./run_seed_transaction_scenarios` | Opens a menu to seed missing scenarios, move existing scenarios to commence/finish today, or reset them. Date moves preserve rental length and workflow progress; production use is blocked. | `./run_seed_transaction_scenarios` |
+| `./run_mobile_screenshot_demo` | Seeds or removes local-only mock users, non-catalogue products, illustrated listings, and sample transactions for mobile screenshots. Production and non-SQLite databases are refused. | `./run_mobile_screenshot_demo [seed|cleanup|status]` |
 | `./run_promote_product_drafts` | Runs the `promote_product_drafts` management command against the configured remote host. | `./run_promote_product_drafts [options]` |
 
 Set `SETTINGS_MODULE` to override the default settings module used by the seed scripts.

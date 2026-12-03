@@ -10,7 +10,6 @@
     </div>
     <div class="media-body ">
     <h5 class="card-title">{{ product.name | title }}</h5>
-    <p class="card-text">{{ product.description|default_if_none:''|safe }}</p>
     {% with product_attributes=product.get_attribute_pairs %}
     {% if product_attributes %}
     <div class="mt-2">

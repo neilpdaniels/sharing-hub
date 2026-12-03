@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MOBILE_DIR="$ROOT_DIR/rentalution_mobile"
+ENV_FILE="$ROOT_DIR/.rentalution_mobile.prod.env"
+
+if [[ -f "$ENV_FILE" ]]; then
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+fi
+
+API_BASE_URL="${API_BASE_URL:-https://rentalution.co.uk/api/v1}"
+APP_NAME="${APP_NAME:-Rentalution}"
+STRIPE_CONNECT_PUBLIC_KEY="${STRIPE_CONNECT_PUBLIC_KEY:-}"
+
+if [[ -z "$STRIPE_CONNECT_PUBLIC_KEY" ]]; then
+  if [[ -t 0 ]]; then
+    read -r -s -p "Stripe live publishable key (pk_live_...): " STRIPE_CONNECT_PUBLIC_KEY
+    echo
+  fi
+  if [[ -z "$STRIPE_CONNECT_PUBLIC_KEY" ]]; then
+    echo "Set STRIPE_CONNECT_PUBLIC_KEY in the shell or $ENV_FILE, or run this script in an interactive terminal to enter it securely." >&2
+    exit 1
+  fi
+fi
+
+if [[ ! -d "$MOBILE_DIR" ]]; then
+  echo "Flutter project not found at $MOBILE_DIR" >&2
+  exit 1
+fi
+
+if ! command -v flutter >/dev/null 2>&1; then
+  echo "Flutter is not on PATH. Open this in a terminal with Flutter configured." >&2
+  exit 1
+fi
+
+if [[ $# -gt 1 ]]; then
+  echo "Usage: $0 [android|ios|both]" >&2
+  exit 2
+fi
+
+selection="${1:-}"
+if [[ -z "$selection" ]]; then
+  echo "Build a production store artifact:"
+  echo "  1) Android App Bundle for Google Play"
+  echo "  2) iOS IPA for App Store Connect / TestFlight"
+  echo "  3) Both"
+  echo "  q) Cancel"
+  read -r -p "Build: " choice
+  case "$choice" in
+    1) selection=android ;;
+    2) selection=ios ;;
+    3) selection=both ;;
+    q|Q) exit 0 ;;
+    *) echo "Choose 1, 2, 3, or q." >&2; exit 2 ;;
+  esac
+fi
+
+if [[ "$selection" != android && "$selection" != ios && "$selection" != both ]]; then
+  echo "Usage: $0 [android|ios|both]" >&2
+  exit 2
+fi
+
+cd "$MOBILE_DIR"
+flutter pub get
+
+build_android() {
+  local android_sdk_dir="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+  if [[ -z "$android_sdk_dir" && -f "$MOBILE_DIR/android/local.properties" ]]; then
+    android_sdk_dir="$(sed -n 's/^sdk.dir=//p' "$MOBILE_DIR/android/local.properties" | head -n 1)"
+  fi
+  if [[ -z "$android_sdk_dir" ]] || ! compgen -G "$android_sdk_dir/cmdline-tools/*/bin/apkanalyzer" >/dev/null; then
+    echo "Android SDK Command-line Tools (including apkanalyzer) are missing." >&2
+    echo "Install them in Android Studio: Settings > Languages & Frameworks > Android SDK > SDK Tools > Android SDK Command-line Tools (latest)." >&2
+    echo "Then run: flutter doctor --android-licenses" >&2
+    return 1
+  fi
+
+  echo "Building production Android App Bundle..."
+  flutter build appbundle --flavor prod --release \
+    --dart-define="APP_NAME=$APP_NAME" \
+    --dart-define="API_BASE_URL=$API_BASE_URL" \
+    --dart-define="STRIPE_PUBLISHABLE_KEY=$STRIPE_CONNECT_PUBLIC_KEY"
+  echo "Android bundle: $MOBILE_DIR/build/app/outputs/bundle/prodRelease/app-prod-release.aab"
+}
+
+build_ios() {
+  if [[ "$(uname -s)" != Darwin ]] || ! command -v xcodebuild >/dev/null 2>&1; then
+    echo "iOS builds require macOS with Xcode installed." >&2
+    return 1
+  fi
+  echo "Building production iOS IPA..."
+  flutter build ipa --release --export-method app-store \
+    --dart-define="APP_NAME=$APP_NAME" \
+    --dart-define="API_BASE_URL=$API_BASE_URL" \
+    --dart-define="STRIPE_PUBLISHABLE_KEY=$STRIPE_CONNECT_PUBLIC_KEY"
+  echo "iOS IPA(s): $MOBILE_DIR/build/ios/ipa/"
+}
+
+case "$selection" in
+  android) build_android ;;
+  ios) build_ios ;;
+  both) build_android; build_ios ;;
+esac
+
+echo "Build finished. These files are ready to upload to the stores' internal testing tracks."

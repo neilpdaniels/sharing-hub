@@ -27,7 +27,6 @@
                         <input type="hidden" name="next" value="{{ next }}">
 
                         {% bootstrap_field form.name label="Item name" %}
-                        {% bootstrap_field form.description label="Brief description" %}
                         {% bootstrap_field form.photo label="Photo (optional)" %}
                         <div class="mb-3">
                             <div class="cf-turnstile" data-sitekey="{{ TURNSTILE_SITE_KEY }}" data-action="category_suggestion" data-theme="light"></div>

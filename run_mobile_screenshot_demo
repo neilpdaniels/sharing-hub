@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT_DIR"
+
+action="${1:-}"
+if [[ $# -gt 1 ]]; then
+  echo "Usage: $0 [seed|cleanup|status]" >&2
+  exit 2
+fi
+
+if [[ -z "$action" ]]; then
+  echo "Local mobile screenshot data:"
+  echo "  1) Seed mock users, listings, images, and transactions"
+  echo "  2) Clean up all mobile screenshot demo data"
+  echo "  3) Show demo data counts"
+  echo "  q) Cancel"
+  read -r -p "Choose: " choice
+  case "$choice" in
+    1) action=seed ;;
+    2) action=cleanup ;;
+    3) action=status ;;
+    q|Q) exit 0 ;;
+    *) echo "Choose 1, 2, 3, or q." >&2; exit 2 ;;
+  esac
+fi
+
+case "$action" in
+  seed|cleanup|status) ;;
+  *) echo "Usage: $0 [seed|cleanup|status]" >&2; exit 2 ;;
+esac
+
+if ! command -v uv >/dev/null 2>&1; then
+  echo "uv is required to run the Django setup command." >&2
+  exit 1
+fi
+
+if [[ -z "${RENTALUTION_SECRET_KEY:-${DJANGO_SECRET_KEY:-}}" ]]; then
+  export RENTALUTION_SECRET_KEY="local-mobile-screenshot-demo-only-key"
+fi
+
+if [[ "$action" == "seed" ]]; then
+  uv run python manage.py migrate --noinput --settings=rentalution.settings.local
+fi
+
+exec uv run python manage.py mobile_screenshot_demo "$action" --settings=rentalution.settings.local

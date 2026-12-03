@@ -405,9 +405,6 @@
           <div class="card-body">
             <h6 class="card-title">{{ product.name }}</h6>
             <p class="card-text text-muted small mb-2">{{ product.category_id.title|capfirst }}</p>
-            {% if product.description %}
-            <p class="card-text text-muted small">{{ product.description|striptags|truncatechars:110 }}</p>
-            {% endif %}
             <p class="card-text mb-0">
               <span class="search-result-badge no-orders">No listings</span>
             </p>

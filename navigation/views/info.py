@@ -81,6 +81,10 @@ def suggestCategory(request):
                 limit = consume_submission_quota(request)
                 suggestion = form.save(commit=False)
                 suggestion.name = name
+                # Description is catalogue copy written during review, not user input.
+                # Keep the source member context empty; the AI review can use the
+                # submitted item name, selected category, and optional photo.
+                suggestion.description = ''
                 suggestion.user = request.user
                 suggestion.category = current_category
                 if not limit.allowed:

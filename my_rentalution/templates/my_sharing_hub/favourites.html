@@ -27,9 +27,6 @@
             </span>
             <strong class="ml-2">£{{ order.price|format_price }}</strong>
           </p>
-          {% if order.description %}
-          <p class="card-text text-muted small mb-0">{{ order.description|truncatechars:110 }}</p>
-          {% endif %}
         </div>
         <div class="card-footer">
           <div class="search-result-actions">

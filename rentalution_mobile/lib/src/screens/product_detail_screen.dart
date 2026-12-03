@@ -366,7 +366,6 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
             ),
             const SizedBox(height: 12),
           ],
-          if (product.description.isNotEmpty) Text(product.description),
           const SizedBox(height: 18),
           Text(
             'Available to rent (${visibleOrders.length})',
@@ -1074,10 +1073,6 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                           _metaRow(
                             'Postcode',
                             order.postcode.isEmpty ? '-' : order.postcode,
-                          ),
-                          _metaRow(
-                            'Description',
-                            order.description.isEmpty ? '-' : order.description,
                           ),
                         ],
                       ),
@@ -2329,8 +2324,6 @@ class _LenderListingsScreen extends StatelessWidget {
                                   context,
                                   'Postcode: ${order.postcode.isEmpty ? '-' : order.postcode}',
                                 ),
-                                if (order.description.isNotEmpty)
-                                  _detailLine(context, order.description),
                               ],
                             ),
                           ),

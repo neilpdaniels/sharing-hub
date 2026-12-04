@@ -1014,6 +1014,65 @@ class PendingReminderWorkflowTests(TestCase):
 		txn.refresh_from_db()
 		self.assertIsNotNone(txn.return_auto_resolution_eod_alert_at)
 
+	def test_temporal_return_waits_for_warning_grace_and_pending_settlement(self):
+		from transaction.temporal_activities import prepare_return_warning, begin_return_resolution
+		now = timezone.make_aware(datetime.combine(timezone.localdate(), time(23, 40)), timezone=ZoneInfo('Europe/London'))
+		txn = self._create_txn(Transaction.RENTAL_ONGOING)
+		txn.rental_end_date = timezone.localdate(now)
+		txn.temporal_return_owned = True
+		txn.save(update_fields=['rental_end_date', 'temporal_return_owned', 'amended'])
+		with patch('transaction.temporal_activities.timezone.now', return_value=now):
+			warning = prepare_return_warning(txn.id)
+			self.assertEqual(datetime.fromisoformat(warning['deadline']), now + timedelta(minutes=150))
+			self.assertEqual(begin_return_resolution(txn.id), 'retry_warning')
+		with patch('transaction.temporal_activities.timezone.now', return_value=now + timedelta(minutes=150)):
+			self.assertEqual(begin_return_resolution(txn.id), 'settle')
+		txn.refresh_from_db()
+		self.assertEqual(txn.deposit_status, Transaction.DEPOSIT_PENDING)
+		self.assertEqual(txn.transaction_status, Transaction.RENTAL_RETURNED_DEPOSIT_PENDING)
+
+	def test_temporal_return_does_not_close_a_reported_missing_item(self):
+		from transaction.temporal_activities import begin_return_resolution
+		txn = self._create_txn(Transaction.DISPUTE_REQUESTED)
+		txn.temporal_return_owned = True
+		txn.save(update_fields=['temporal_return_owned', 'amended'])
+		self.assertEqual(begin_return_resolution(txn.id), 'stopped')
+
+	@override_settings(TEMPORAL_RETURN_AUTO_ASSIGN=True)
+	def test_temporal_assignment_creates_one_start_event_and_excludes_legacy_job(self):
+		from transaction.tasks import assign_active_returns_to_temporal
+		now = timezone.make_aware(datetime.combine(timezone.localdate(), time(23, 30)), timezone=ZoneInfo('Europe/London'))
+		txn = self._create_txn(Transaction.RENTAL_ONGOING)
+		txn.rental_end_date = timezone.localdate(now)
+		txn.save(update_fields=['rental_end_date', 'amended'])
+		self.assertEqual(assign_active_returns_to_temporal()['assigned'], 1)
+		self.assertEqual(assign_active_returns_to_temporal()['assigned'], 0)
+		self.assertEqual(WorkflowEvent.objects.filter(transaction=txn, event_type='return.workflow.start').count(), 1)
+		with patch('transaction.tasks.timezone.now', return_value=now):
+			self.assertEqual(process_uncontested_overdue_returns()['resolved'], 0)
+		txn.refresh_from_db()
+		self.assertTrue(txn.temporal_return_owned)
+		self.assertEqual(txn.transaction_status, Transaction.RENTAL_ONGOING)
+
+	@patch('transaction.stripe_connect.stripe_connect_service.resolve_deposit_hold')
+	def test_temporal_settlement_stays_pending_on_stripe_failure(self, resolve):
+		from transaction.temporal_activities import settle_return_deposit
+		txn = self._create_txn(Transaction.RENTAL_RETURNED_DEPOSIT_PENDING)
+		txn.temporal_return_owned = True
+		txn.return_auto_resolved_at = timezone.now()
+		txn.deposit_status = Transaction.DEPOSIT_PENDING
+		txn.save(update_fields=['temporal_return_owned', 'return_auto_resolved_at', 'deposit_status', 'amended'])
+		resolve.return_value = {'ok': False, 'error': 'Temporary Stripe outage'}
+		with self.assertRaisesRegex(RuntimeError, 'Temporary Stripe outage'):
+			settle_return_deposit(txn.id)
+		txn.refresh_from_db()
+		self.assertEqual(txn.deposit_status, Transaction.DEPOSIT_PENDING)
+		resolve.return_value = {'ok': True}
+		self.assertEqual(settle_return_deposit(txn.id), 'done')
+		txn.refresh_from_db()
+		self.assertEqual(txn.deposit_status, Transaction.DEPOSIT_RETURNED_FULL)
+		self.assertEqual(txn.transaction_status, Transaction.RENTAL_PROCESS_COMPLETED_NO_FEEDBACK)
+
 	def test_return_policy_auto_closes_and_returns_a_zero_deposit(self):
 		now = timezone.make_aware(
 			datetime.combine(timezone.localdate(), time(23, 30)),

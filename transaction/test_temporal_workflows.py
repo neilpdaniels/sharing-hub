@@ -4,8 +4,9 @@ from datetime import timedelta
 
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
+from temporalio import activity
 
-from transaction.temporal_workflows import RentalEventObserver, ReturnDeadlineObserver
+from transaction.temporal_workflows import RentalEventObserver, ReturnDeadlineObserver, RentalReturnWorkflow
 
 
 class RentalEventObserverTests(SimpleTestCase):
@@ -20,6 +21,34 @@ class RentalEventObserverTests(SimpleTestCase):
 
 
 class RentalEventObserverIntegrationTests(IsolatedAsyncioTestCase):
+    async def test_return_workflow_runs_warning_resolution_and_settlement(self):
+        calls = []
+        async with await WorkflowEnvironment.start_time_skipping() as environment:
+            now = await environment.get_current_time()
+
+            @activity.defn(name='prepare_return_warning')
+            async def warning(transaction_id: int) -> dict:
+                calls.append(('warning', transaction_id))
+                return {'active': True, 'deadline': (now + timedelta(minutes=2)).isoformat()}
+
+            @activity.defn(name='begin_return_resolution')
+            async def resolve(transaction_id: int) -> str:
+                calls.append(('resolve', transaction_id))
+                return 'settle'
+
+            @activity.defn(name='settle_return_deposit')
+            async def settle(transaction_id: int) -> str:
+                calls.append(('settle', transaction_id))
+                return 'done'
+
+            async with Worker(environment.client, task_queue='live-return-test',
+                              workflows=[RentalReturnWorkflow], activities=[warning, resolve, settle]):
+                result = await environment.client.execute_workflow(
+                    RentalReturnWorkflow.run, 42, id='live-return-test-42', task_queue='live-return-test',
+                )
+            self.assertEqual(result, 'done')
+            self.assertEqual(calls, [('warning', 42), ('resolve', 42), ('settle', 42)])
+
     async def test_worker_records_and_deduplicates_signals(self):
         async with await WorkflowEnvironment.start_time_skipping() as environment:
             async with Worker(environment.client, task_queue='observer-test', workflows=[RentalEventObserver]):

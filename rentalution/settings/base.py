@@ -18,6 +18,7 @@ from celery.schedules import crontab
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(os.path.join(__file__, os.pardir))))
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+TEMPORAL_RETURN_AUTO_ASSIGN = os.environ.get('TEMPORAL_RETURN_AUTO_ASSIGN', '0') == '1'
 SILENCED_SYSTEM_CHECKS = ['models.W042']
 ENVIRONMENT_NAME = os.environ.get('ENVIRONMENT_NAME', 'Development')
 ENVIRONMENT_COLOR = os.environ.get('ENVIRONMENT_COLOR', 'blue')

@@ -25,6 +25,10 @@ class UKCrontab(crontab):
 
 minutes_between_scrapes = 23
 app.conf.beat_schedule  = {
+    'assign-active-returns-to-temporal': {
+        'task': 'transaction.tasks.assign_active_returns_to_temporal',
+        'schedule': crontab(minute='*'),
+    },
     # all orders are set to expire at :59 seconds so we'll cron the expiry to work at 00:
     'add-task-order-expiry' : {
         'task': 'transaction.tasks.expireOrders',

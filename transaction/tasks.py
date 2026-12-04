@@ -9,6 +9,7 @@ from urllib import parse as urllib_parse
 from urllib import request as urllib_request
 
 from django.conf import settings
+from django.db import transaction as db_transaction
 from django.urls import reverse
 from django.utils import timezone
 from datetime import timedelta
@@ -27,6 +28,27 @@ from common.failures import record_site_failure
 
 logger = logging.getLogger(__name__)
 RETURN_RESOLUTION_TIMEZONE = ZoneInfo('Europe/London')
+
+
+@scheduled_task()
+def assign_active_returns_to_temporal():
+    """Adopt active rentals only when Temporal return processing is enabled."""
+    if not getattr(settings, 'TEMPORAL_RETURN_AUTO_ASSIGN', False):
+        return {'assigned': 0}
+    from .management.commands.assign_temporal_return import assign_return
+
+    ids = Transaction.objects.filter(
+        temporal_return_owned=False,
+        transaction_status__in=(Transaction.RENTAL_ONGOING, Transaction.RENTAL_RETURN_DAY_AWAITING_VERIFICATION),
+        rental_end_date__isnull=False,
+    ).values_list('id', flat=True)
+    assigned = 0
+    for transaction_id in ids.iterator():
+        try:
+            assigned += int(assign_return(transaction_id))
+        except (Transaction.DoesNotExist, ValueError):
+            continue
+    return {'assigned': assigned}
 
 
 # Evidence connected to an unresolved or historic dispute is deliberately
@@ -839,37 +861,46 @@ def process_uncontested_overdue_returns():
     )
     candidates = Transaction.objects.filter(
         transaction_status__in=active_statuses,
+        temporal_return_owned=False,
         rental_end_date__isnull=False,
         return_auto_resolved_at__isnull=True,
     ).select_related('user_passive', 'user_aggressive')
     result = {'return_day_alerts': 0, 'resolved': 0}
 
     if local_now.hour == 21 and local_now.minute == 0:
-        for txn in candidates.filter(rental_end_date=today, return_auto_resolution_eod_alert_at__isnull=True):
-            _send_return_auto_resolution_alert(txn, now=now)
-            txn.return_auto_resolution_eod_alert_at = now
-            txn.save(update_fields=['return_auto_resolution_eod_alert_at', 'amended'])
-            result['return_day_alerts'] += 1
+        for txn_id in candidates.filter(rental_end_date=today, return_auto_resolution_eod_alert_at__isnull=True).values_list('id', flat=True):
+            with db_transaction.atomic():
+                txn = Transaction.objects.select_for_update().get(pk=txn_id)
+                if txn.temporal_return_owned or txn.transaction_status not in active_statuses or txn.return_auto_resolution_eod_alert_at:
+                    continue
+                _send_return_auto_resolution_alert(txn, now=now)
+                txn.return_auto_resolution_eod_alert_at = now
+                txn.save(update_fields=['return_auto_resolution_eod_alert_at', 'amended'])
+                result['return_day_alerts'] += 1
     elif local_now.hour == 23 and local_now.minute == 30:
-        for txn in candidates.filter(rental_end_date=today):
-            txn.prev_transaction_status = txn.transaction_status
-            txn.transaction_status = Transaction.RENTAL_PROCESS_COMPLETED_NO_FEEDBACK
-            txn.deposit_status = Transaction.DEPOSIT_RETURNED_FULL
-            txn.deposit_proposed_return_amount = txn.deposit
-            txn.deposit_proposal_accepted_at = now
-            txn.return_auto_resolved_at = now
-            note = '[AUTO_RETURN_RESOLVED] No return problem reported by the deadline; full deposit returned.'
-            existing_notes = (txn.deposit_resolution_notes or '').strip()
-            if note not in existing_notes:
-                txn.deposit_resolution_notes = f'{existing_notes}\n{note}'.strip()
-            txn.save(update_fields=[
-                'prev_transaction_status', 'transaction_status', 'deposit_status',
-                'deposit_proposed_return_amount', 'deposit_proposal_accepted_at',
-                'return_auto_resolved_at', 'deposit_resolution_notes', 'amended',
-            ])
-            if txn.deposit > 0:
-                async_resolve_deposit_hold.delay(txn.id, txn.deposit)
-            result['resolved'] += 1
+        for txn_id in candidates.filter(rental_end_date=today).values_list('id', flat=True):
+            with db_transaction.atomic():
+                txn = Transaction.objects.select_for_update().get(pk=txn_id)
+                if txn.temporal_return_owned or txn.transaction_status not in active_statuses or txn.return_auto_resolved_at:
+                    continue
+                txn.prev_transaction_status = txn.transaction_status
+                txn.transaction_status = Transaction.RENTAL_PROCESS_COMPLETED_NO_FEEDBACK
+                txn.deposit_status = Transaction.DEPOSIT_RETURNED_FULL
+                txn.deposit_proposed_return_amount = txn.deposit
+                txn.deposit_proposal_accepted_at = now
+                txn.return_auto_resolved_at = now
+                note = '[AUTO_RETURN_RESOLVED] No return problem reported by the deadline; full deposit returned.'
+                existing_notes = (txn.deposit_resolution_notes or '').strip()
+                if note not in existing_notes:
+                    txn.deposit_resolution_notes = f'{existing_notes}\n{note}'.strip()
+                txn.save(update_fields=[
+                    'prev_transaction_status', 'transaction_status', 'deposit_status',
+                    'deposit_proposed_return_amount', 'deposit_proposal_accepted_at',
+                    'return_auto_resolved_at', 'deposit_resolution_notes', 'amended',
+                ])
+                if txn.deposit > 0:
+                    db_transaction.on_commit(lambda pk=txn.id, deposit=txn.deposit: async_resolve_deposit_hold.delay(pk, deposit))
+                result['resolved'] += 1
 
     if result != {'return_day_alerts': 0, 'resolved': 0}:
         logger.info('Processed uncontested overdue returns: %s', result)

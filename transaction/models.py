@@ -245,6 +245,7 @@ class Transaction(models.Model):
     return_day_reminder_sent_for = models.DateField(blank=True, null=True)
     # Audit/idempotency markers for the no-response return resolution policy.
     return_auto_resolution_eod_alert_at = models.DateTimeField(blank=True, null=True)
+    temporal_return_owned = models.BooleanField(default=False, db_index=True)
     return_auto_resolved_at = models.DateTimeField(blank=True, null=True)
     deposit_proposed_return_amount = models.FloatField(
         default=0,
@@ -805,6 +806,8 @@ class Transaction(models.Model):
                 return 'Awaiting lender agreement or return counter-evidence.'
             return 'Condition accepted. Lender: share the return code with the borrower to complete handover.'
         if self.transaction_status == self.RENTAL_RETURNED_DEPOSIT_PENDING:
+            if self.temporal_return_owned and self.return_auto_resolved_at:
+                return 'The return was automatically resolved. The deposit return is being processed.'
             if not self.deposit_proposed_by_lender_at:
                 return 'Return completed. Awaiting lender deposit return proposal.'
             return 'Awaiting borrower acceptance or contest of the deposit return proposal.'
@@ -863,7 +866,7 @@ class Transaction(models.Model):
                 if self.return_handover_pin:
                     actions.append('verify_return_handover_pin')
         elif status in (self.RENTAL_RETURNED_DEPOSIT_PENDING, self.RENTAL_RETURNED_DEPOSIT_CONTESTED):
-            if self.deposit > 0:
+            if self.deposit > 0 and not (self.temporal_return_owned and self.return_auto_resolved_at):
                 if is_lender and (self.deposit_proposal_iteration_count or 0) < 5:
                     actions.append('propose_deposit_return')
                 if is_renter and status == self.RENTAL_RETURNED_DEPOSIT_PENDING and self.deposit_proposed_by_lender_at:

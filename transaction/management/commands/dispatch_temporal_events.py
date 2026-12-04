@@ -1,5 +1,6 @@
 import asyncio
 import os
+import time
 from datetime import timedelta
 
 from django.core.management.base import BaseCommand, CommandError
@@ -9,7 +10,9 @@ from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
 from transaction.models import WorkflowEvent
-from transaction.temporal_workflows import RentalEventObserver
+from temporalio.exceptions import WorkflowAlreadyStartedError
+
+from transaction.temporal_workflows import RentalEventObserver, RentalReturnWorkflow
 
 
 class Command(BaseCommand):
@@ -17,15 +20,25 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument('--limit', type=int, default=100)
+        parser.add_argument('--watch', action='store_true', help='Keep polling for pending events.')
 
     def handle(self, *args, **options):
         if options['limit'] < 1:
             raise CommandError('--limit must be greater than zero')
-        events = list(WorkflowEvent.objects.filter(delivered_at__isnull=True).order_by('id')[:options['limit']])
-        if not events:
-            self.stdout.write('No pending events.')
-            return
-        asyncio.run(self.deliver(events))
+        while True:
+            events = list(WorkflowEvent.objects.filter(delivered_at__isnull=True).order_by('id')[:options['limit']])
+            if events:
+                try:
+                    asyncio.run(self.deliver(events))
+                except Exception as exc:
+                    if not options['watch']:
+                        raise
+                    self.stderr.write(f'Temporal delivery failed; retrying: {exc}')
+            elif not options['watch']:
+                self.stdout.write('No pending events.')
+            if not options['watch']:
+                return
+            time.sleep(10)
 
     async def deliver(self, events):
         from asgiref.sync import sync_to_async
@@ -42,17 +55,26 @@ class Command(BaseCommand):
                 'payload': event.payload,
             }
             try:
-                await client.start_workflow(
-                    RentalEventObserver.run,
-                    event.transaction_id,
-                    id=f'rental-observer-{event.transaction_id}',
-                    task_queue=task_queue,
-                    id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-                    id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
-                    start_signal='record_event',
-                    start_signal_args=[message],
-                    rpc_timeout=timedelta(seconds=10),
-                )
+                if event.event_type == 'return.workflow.start':
+                    try:
+                        await client.start_workflow(
+                            RentalReturnWorkflow.run, event.transaction_id,
+                            id=f'rental-return-{event.transaction_id}', task_queue=task_queue,
+                            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+                            id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+                            rpc_timeout=timedelta(seconds=10),
+                        )
+                    except WorkflowAlreadyStartedError:
+                        pass
+                else:
+                    await client.start_workflow(
+                        RentalEventObserver.run, event.transaction_id,
+                        id=f'rental-observer-{event.transaction_id}', task_queue=task_queue,
+                        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+                        id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+                        start_signal='record_event', start_signal_args=[message],
+                        rpc_timeout=timedelta(seconds=10),
+                    )
             except Exception as exc:
                 failures += 1
                 await sync_to_async(WorkflowEvent.objects.filter(pk=event.pk, delivered_at__isnull=True).update)(

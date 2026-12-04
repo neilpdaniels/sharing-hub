@@ -1,11 +1,13 @@
 import asyncio
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 from django.core.management.base import BaseCommand
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from transaction.temporal_workflows import RentalEventObserver, ReturnDeadlineObserver
+from transaction.temporal_workflows import RentalEventObserver, ReturnDeadlineObserver, RentalReturnWorkflow
+from transaction.temporal_activities import prepare_return_warning, begin_return_resolution, settle_return_deposit
 
 
 class Command(BaseCommand):
@@ -20,5 +22,11 @@ class Command(BaseCommand):
         task_queue = os.environ.get('TEMPORAL_TASK_QUEUE', 'rentalution-observer')
         client = await Client.connect(address, namespace=namespace)
         self.stdout.write(f'Listening on {address}, namespace {namespace}, queue {task_queue}')
-        worker = Worker(client, task_queue=task_queue, workflows=[RentalEventObserver, ReturnDeadlineObserver])
-        await worker.run()
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            worker = Worker(
+                client, task_queue=task_queue,
+                workflows=[RentalEventObserver, ReturnDeadlineObserver, RentalReturnWorkflow],
+                activities=[prepare_return_warning, begin_return_resolution, settle_return_deposit],
+                activity_executor=executor,
+            )
+            await worker.run()

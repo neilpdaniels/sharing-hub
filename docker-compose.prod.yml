@@ -93,6 +93,28 @@ services:
     logging: *local-logging
     restart: unless-stopped
 
+  temporal-worker:
+    profiles: ['temporal']
+    image: ${WEB_IMAGE}
+    command: python manage.py run_temporal_worker
+    env_file:
+      - .env
+    depends_on:
+      - db
+    logging: *local-logging
+    restart: unless-stopped
+
+  temporal-dispatcher:
+    profiles: ['temporal']
+    image: ${WEB_IMAGE}
+    command: python manage.py dispatch_temporal_events --watch
+    env_file:
+      - .env
+    depends_on:
+      - db
+    logging: *local-logging
+    restart: unless-stopped
+
   beat:
     image: ${WEB_IMAGE}
     command: celery -A rentalution beat --loglevel=info --schedule=/var/lib/celery/celerybeat-schedule

@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime, timedelta
 
 from temporalio import workflow
+from temporalio.common import RetryPolicy
 
 
 @workflow.defn
@@ -70,3 +71,39 @@ class ReturnDeadlineObserver:
     @workflow.query
     def current_state(self) -> str:
         return self.state
+
+
+@workflow.defn
+class RentalReturnWorkflow:
+    """Drive return warning and settlement for one Temporal-owned booking."""
+
+    @workflow.run
+    async def run(self, transaction_id: int) -> str:
+        policy = RetryPolicy(initial_interval=timedelta(seconds=30), maximum_interval=timedelta(hours=1))
+        while True:
+            result = await workflow.execute_activity(
+                'prepare_return_warning', transaction_id,
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=policy,
+            )
+            if not result['active']:
+                return 'stopped'
+            when = datetime.fromisoformat(result.get('wait_until') or result['deadline'])
+            # Re-read Django periodically so changed dates or a completed return
+            # do not leave this workflow asleep until a stale deadline.
+            await asyncio.sleep(min(3600, max(0, (when - workflow.now()).total_seconds())))
+            if workflow.now() < when:
+                continue
+            if 'wait_until' in result:
+                continue
+            outcome = await workflow.execute_activity(
+                'begin_return_resolution', transaction_id,
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=policy,
+            )
+            if outcome == 'retry_warning':
+                continue
+            if outcome == 'settle':
+                return await workflow.execute_activity(
+                    'settle_return_deposit', transaction_id,
+                    start_to_close_timeout=timedelta(minutes=5), retry_policy=policy,
+                )
+            return outcome

@@ -19,15 +19,16 @@ For local development, run a Temporal development server and a worker separately
 
 ## Initial status
 
-The outbox model and migration are an initial building block. Reporting a missing return writes an event in the same database transaction as the dispute. A manually invoked dispatcher delivers events to an observer workflow using signal-with-start and a stable workflow ID. The observer deduplicates event IDs and exposes them through a Temporal query. It does not make transaction decisions. No transaction is controlled by Temporal yet. The four previously identified workflow issues remain open until the relevant stages are implemented and verified.
+Reporting a missing return writes an event in the same database transaction as the dispute. The dispatcher delivers events using stable workflow IDs. The event observer deduplicates event IDs and exposes them through a Temporal query.
 
-A separate return deadline observer models the warning timer, a minimum 150-minute window, and a missing-return signal. It does not send notifications or change any booking. No production code starts or signals it yet. Before it can own bookings, activities must persist actual notification times, lock and recheck the booking, reconcile payments, and connect the outbox to its signals.
+The return workflow can take ownership of an individual active booking through `assign_temporal_return`. It sends a warning, persists the warning time, waits until the later of 23:30 UK time or 150 minutes after the warning, checks the booking under a database lock, and processes the deposit through a retrying Stripe activity. The legacy return task excludes Temporal-owned bookings. Automatic adoption of active rentals can be enabled with `TEMPORAL_RETURN_AUTO_ASSIGN=1`; it requires Celery beat, the dispatcher and the Temporal worker to be running. This is an initial implementation and requires end-to-end payment, concurrency, recovery, and migration verification before production use. Agreement handling remains outstanding.
 
 For local development, start a Temporal development server separately. With the local database migrated and the server available, run the following in separate terminals:
 
 ```bash
 uv run python manage.py run_temporal_worker --settings=rentalution.settings.local
-uv run python manage.py dispatch_temporal_events --settings=rentalution.settings.local
+uv run python manage.py dispatch_temporal_events --watch --settings=rentalution.settings.local
+uv run python manage.py assign_temporal_return TRANSACTION_ID --settings=rentalution.settings.local
 ```
 
-Set `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE` and `TEMPORAL_TASK_QUEUE` to override the local defaults. Dispatch is manual, has no scheduler yet, and the observer is intended for development. Do not enable it for live transaction processing until business handling, retries, monitoring, and migration are in place.
+Set `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE` and `TEMPORAL_TASK_QUEUE` to override the local defaults. Assignment is explicit unless automatic adoption is enabled, and the dispatcher must stay running. Run the development server with persistent storage if workflows must survive a restart. The production Compose file contains optional worker and dispatcher services under the `temporal` profile. Production deployment also needs a persistent Temporal service, private connectivity and operational monitoring.

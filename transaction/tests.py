@@ -12,7 +12,7 @@ from account.models import Profile
 from common.models import System
 from rentalution.context_processors import get_transaction_notification_payload
 from transaction.forms import RentalEnquiryForm
-from transaction.models import PaymentAttempt, Transaction, TransactionFeedback, TransactionMessage
+from transaction.models import PaymentAttempt, Transaction, TransactionFeedback, TransactionMessage, WorkflowEvent
 from transaction.tasks import (
 	async_resolve_deposit_hold,
     auto_cancel_overdue_first_day_bookings,
@@ -682,6 +682,21 @@ class WebTransactionWorkflowExtensionTests(TestCase):
 		txn.refresh_from_db()
 		self.assertEqual(txn.transaction_status, Transaction.DISPUTE_REQUESTED)
 		self.assertEqual(txn.deposit_status, Transaction.DEPOSIT_MEDIATION)
+		event = WorkflowEvent.objects.get(transaction=txn)
+		self.assertEqual(event.event_type, 'return.reported_missing')
+		self.assertEqual(event.payload, {'reported_by_user_id': self.lender.pk})
+		self.assertIsNone(event.delivered_at)
+
+	def test_lender_can_report_missing_return_on_return_day(self):
+		txn = self._create_txn(status=Transaction.RENTAL_ONGOING, start_offset_days=-1, end_offset_days=0)
+		self.client.force_login(self.lender)
+		self.client.post(
+			reverse('transaction:view_transaction', kwargs={'transaction_reference': txn.transaction_reference}),
+			{'action': 'report_missing_return'},
+		)
+		txn.refresh_from_db()
+		self.assertEqual(txn.transaction_status, Transaction.DISPUTE_REQUESTED)
+		self.assertEqual(WorkflowEvent.objects.filter(transaction=txn).count(), 1)
 
 	def test_deposit_proposal_cycle_cap_blocks_sixth_proposal_and_auto_escalates_contest(self):
 		txn = self._create_txn(

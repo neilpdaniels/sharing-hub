@@ -43,6 +43,7 @@ dependencies = [
     "langgraph>=1.2.14",
     "langchain-openai>=1.7.0",
     "crewai>=1.15.26",
+    "temporalio>=1.37,<2",
 ]
 
 [dependency-groups]

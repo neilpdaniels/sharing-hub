@@ -1,0 +1,31 @@
+# Temporal transaction implementation plan
+
+## Architecture and event flow
+
+The website and mobile apps continue to call Django. Django authenticates and validates each request and writes the transaction change and an outbox event in the same database transaction. An outbox dispatcher delivers committed events to the corresponding Temporal workflow, identified by the Rentalution transaction ID. Temporal records the signal in its history and schedules work for a separate Rentalution Temporal worker. The worker performs database and Stripe actions as activities. The clients read transaction state from Django as they do today.
+
+Events carry a unique event ID and a minimal payload. Delivery is at least once: the dispatcher retries failures and the workflow deduplicates event IDs. Initial workflow start uses a stable ID and handles an already-started workflow as success. Starting and signalling require careful ordering, including events committed during startup. Database locks and activity idempotency protect Stripe operations and concurrent reports. Never place card details or secrets in Temporal history.
+
+For local development, run a Temporal development server and a worker separately. Production needs a persistent Temporal service, database, worker, private networking, backups, monitoring and an operational upgrade plan. The existing Celery services remain responsible for jobs outside the migrated transaction workflow.
+
+## Implementation stages
+
+1. Create the outbox table and configuration without enabling a worker or changing live processing. Add a dispatcher with bounded retries, monitoring and event deduplication.
+2. Implement a return workflow behind a per-transaction ownership flag. Preserve the 21:00 UK warning, 23:30 deadline and at least 150 minutes after a delayed warning. Both missing-return reports and automatic closure lock and recheck the Django transaction before changing it. Add deterministic time and concurrency tests.
+3. Persist deposit settlement as pending until Stripe confirms success. Reconcile pending refunds and retry recoverable failures using stable idempotency keys. Surface permanent failures to operators and test timeout, duplicate delivery and worker restart cases.
+4. Move agreement deadlines and re-send handling into the workflow. Once the original start date passes, provide a date-change or cancellation path rather than inviting an already-expired confirmation. Test website and mobile API actions.
+5. Add reconciliation for existing bookings, choose ownership explicitly per booking, and migrate in batches. A booking must have exactly one owner for automatic return processing. Keep the existing path available for non-migrated bookings and document rollback and recovery.
+6. Run end-to-end tests with a real Temporal test server, PostgreSQL and Stripe test mode, including service restarts, outbox retries, duplicate signals, simultaneous deadlines and reports, and UK daylight-saving transitions. Deploy the worker and infrastructure only after these checks pass.
+
+## Initial status
+
+The outbox model and migration are an initial building block. Reporting a missing return writes an event in the same database transaction as the dispute. A manually invoked dispatcher delivers events to an observer workflow using signal-with-start and a stable workflow ID. The observer deduplicates event IDs and exposes them through a Temporal query. It does not make transaction decisions. No transaction is controlled by Temporal yet. The four previously identified workflow issues remain open until the relevant stages are implemented and verified.
+
+For local development, start a Temporal development server separately. With the local database migrated and the server available, run the following in separate terminals:
+
+```bash
+uv run python manage.py run_temporal_worker --settings=rentalution.settings.local
+uv run python manage.py dispatch_temporal_events --settings=rentalution.settings.local
+```
+
+Set `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE` and `TEMPORAL_TASK_QUEUE` to override the local defaults. Dispatch is manual, has no scheduler yet, and the observer is intended for development. Do not enable it for live transaction processing until business handling, retries, monitoring, and migration are in place.

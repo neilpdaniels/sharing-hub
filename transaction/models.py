@@ -7,6 +7,7 @@ from django.core.validators import MaxValueValidator, MinValueValidator, FileExt
 from django.core.exceptions import ValidationError
 import random
 import string
+import uuid
 from common.helpers import RandomFileName
 from PIL import Image
 from io import BytesIO
@@ -834,7 +835,8 @@ class Transaction(models.Model):
             expired = bool(deadline and timezone.now() > deadline)
             if is_lender and not self.lender_agreed_at:
                 actions.append('confirm_lender_contract')
-            if is_lender and self.lender_agreed_at and not self.renter_agreed_at and expired:
+            if (is_lender and self.lender_agreed_at and not self.renter_agreed_at and expired
+                    and (not self.rental_start_date or today <= self.rental_start_date)):
                 actions.append('reinitiate_lender_contract')
             if is_renter and self.lender_agreed_at and not self.renter_agreed_at and not expired:
                 actions.extend(['confirm_renter_contract', 'reject_rental_agreement'])
@@ -879,7 +881,8 @@ class Transaction(models.Model):
             actions.append('secure_dispute_funds')
         if is_renter and status in (self.RENTAL_ENQUIRY, self.RENTAL_AGREED, self.RENTAL_DAY_AWAITING_VERIFICATION) and self.rental_start_date and today > self.rental_start_date and not self.checkout_handover_verified_at:
             actions.append('report_missing_rental')
-        if is_lender and status in (self.RENTAL_ONGOING, self.RENTAL_RETURN_DAY_AWAITING_VERIFICATION) and self.get_overdue_kind() == 'return':
+        if (is_lender and status in (self.RENTAL_ONGOING, self.RENTAL_RETURN_DAY_AWAITING_VERIFICATION)
+                and return_due and not self.return_handover_verified_at):
             actions.append('report_missing_return')
         if is_renter and status == self.CANCEL_ACCEPTED and '[MISSING_RENTAL_VOIDED]' in (self.deposit_resolution_notes or ''):
             actions.append('submit_feedback')
@@ -968,6 +971,22 @@ class Transaction(models.Model):
 
     def __str__(self):
         return self.transaction_reference
+
+
+class WorkflowEvent(models.Model):
+    """A durable event awaiting delivery to the rental workflow."""
+
+    event_id = models.UUIDField(unique=True, editable=False, default=uuid.uuid4)
+    transaction = models.ForeignKey(Transaction, on_delete=models.CASCADE, related_name='workflow_events')
+    event_type = models.CharField(max_length=100)
+    payload = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveIntegerField(default=0)
+    last_error = models.TextField(blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['delivered_at', 'created_at'], name='workflow_event_pending_idx')]
 
 
 class PaymentAttempt(models.Model):

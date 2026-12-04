@@ -5,7 +5,7 @@ from django.core.management.base import BaseCommand
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from transaction.temporal_workflows import RentalEventObserver
+from transaction.temporal_workflows import RentalEventObserver, ReturnDeadlineObserver
 
 
 class Command(BaseCommand):
@@ -20,5 +20,5 @@ class Command(BaseCommand):
         task_queue = os.environ.get('TEMPORAL_TASK_QUEUE', 'rentalution-observer')
         client = await Client.connect(address, namespace=namespace)
         self.stdout.write(f'Listening on {address}, namespace {namespace}, queue {task_queue}')
-        worker = Worker(client, task_queue=task_queue, workflows=[RentalEventObserver])
+        worker = Worker(client, task_queue=task_queue, workflows=[RentalEventObserver, ReturnDeadlineObserver])
         await worker.run()

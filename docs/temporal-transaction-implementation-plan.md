@@ -21,6 +21,8 @@ For local development, run a Temporal development server and a worker separately
 
 The outbox model and migration are an initial building block. Reporting a missing return writes an event in the same database transaction as the dispute. A manually invoked dispatcher delivers events to an observer workflow using signal-with-start and a stable workflow ID. The observer deduplicates event IDs and exposes them through a Temporal query. It does not make transaction decisions. No transaction is controlled by Temporal yet. The four previously identified workflow issues remain open until the relevant stages are implemented and verified.
 
+A separate return deadline observer models the warning timer, a minimum 150-minute window, and a missing-return signal. It does not send notifications or change any booking. No production code starts or signals it yet. Before it can own bookings, activities must persist actual notification times, lock and recheck the booking, reconcile payments, and connect the outbox to its signals.
+
 For local development, start a Temporal development server separately. With the local database migrated and the server available, run the following in separate terminals:
 
 ```bash

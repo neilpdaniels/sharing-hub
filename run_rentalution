@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROJECT_ROOT="/home/neil/Projects/rentalution"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENV_PATH="$PROJECT_ROOT/.venv/bin/activate"
 SETTINGS_MODULE="rentalution.settings.local"
 DJANGO_APP="rentalution"
@@ -14,6 +14,7 @@ STRIPE_WEBHOOK_LOG="$LOG_DIR/stripe_listen.log"
 STRIPE_WEBHOOK_SECRET_FILE="$LOG_DIR/stripe_webhook_secret"
 STRIPE_WEBHOOK_PID_FILE="$LOG_DIR/stripe_listener.pid"
 STRIPE_WEBHOOK_PID=""
+TEMPORAL_STARTER_PID=""
 
 detect_lan_ip() {
     local ip
@@ -85,6 +86,16 @@ stop_stripe_webhook_listener() {
     rm -f "$STRIPE_WEBHOOK_PID_FILE"
 }
 
+cleanup() {
+    if [[ -n "$TEMPORAL_STARTER_PID" ]] && kill -0 "$TEMPORAL_STARTER_PID" 2>/dev/null; then
+        kill "$TEMPORAL_STARTER_PID" 2>/dev/null || true
+        wait "$TEMPORAL_STARTER_PID" 2>/dev/null || true
+    fi
+    if [[ -n "$STRIPE_WEBHOOK_PID" ]]; then
+        stop_stripe_webhook_listener
+    fi
+}
+
 pkill -f "celery -A $DJANGO_APP worker" || true
 pkill -f "celery -A $DJANGO_APP beat" || true
 pkill -f "celery -A $DJANGO_APP flower" || true
@@ -95,6 +106,10 @@ cd "$PROJECT_ROOT"
 mkdir -p "$LOG_DIR"
 
 export DJANGO_SETTINGS_MODULE="$SETTINGS_MODULE"
+if [[ -z "${RENTALUTION_SECRET_KEY:-${DJANGO_SECRET_KEY:-}}" ]]; then
+    export RENTALUTION_SECRET_KEY="local-temporal-development-only"
+fi
+trap cleanup EXIT INT TERM
 
 if [[ -t 0 && -t 1 ]]; then
     read -r -p "Start Stripe test webhooks and configure this server automatically? [y/N] " START_STRIPE_WEBHOOK_LISTENER
@@ -103,7 +118,6 @@ if [[ -t 0 && -t 1 ]]; then
             if ! start_stripe_webhook_listener; then
                 exit 1
             fi
-            trap stop_stripe_webhook_listener EXIT INT TERM
             ;;
     esac
 fi
@@ -124,6 +138,35 @@ fi
 
 echo "Checking and applying pending database migrations..."
 uv run python manage.py migrate --settings="$SETTINGS_MODULE"
+
+if command -v temporal >/dev/null 2>&1; then
+    export TEMPORAL_RETURN_AUTO_ASSIGN="${TEMPORAL_RETURN_AUTO_ASSIGN:-1}"
+    "$PROJECT_ROOT/run_temporal_local" > "$LOG_DIR/temporal-starter.log" 2>&1 &
+    TEMPORAL_STARTER_PID=$!
+    echo "Starting local Temporal services (log: $LOG_DIR/temporal-starter.log)"
+    temporal_ready=0
+    for ((attempt = 1; attempt <= 40; attempt++)); do
+        if grep -q 'Temporal development server, worker and dispatcher started' "$LOG_DIR/temporal-starter.log"; then
+            temporal_ready=1
+            break
+        fi
+        if ! kill -0 "$TEMPORAL_STARTER_PID" 2>/dev/null; then
+            break
+        fi
+        sleep 1
+    done
+    if [[ "$temporal_ready" != "1" ]]; then
+        echo "Temporal failed to start. Check $LOG_DIR/temporal-starter.log." >&2
+        exit 1
+    fi
+    echo 'Temporal UI: http://localhost:8233'
+else
+    if [[ "${TEMPORAL_RETURN_AUTO_ASSIGN:-0}" == "1" ]]; then
+        echo 'Temporal automatic assignment is enabled, but the Temporal CLI was not found.' >&2
+        exit 1
+    fi
+    echo 'Temporal CLI not found; install it to start local transaction workflows.'
+fi
 
 ALWAYS_EAGER="$(uv run python - <<'PY'
 from django.conf import settings

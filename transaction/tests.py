@@ -1081,6 +1081,20 @@ class PendingReminderWorkflowTests(TestCase):
 		self.assertTrue(txn.temporal_return_owned)
 		self.assertEqual(txn.transaction_status, Transaction.RENTAL_ONGOING)
 
+	@override_settings(TEMPORAL_RETURN_AUTO_ASSIGN=True)
+	def test_dispatcher_adopt_queues_both_agreements_and_returns(self):
+		from django.core.management import call_command
+		from unittest.mock import AsyncMock
+		agreement = self._create_txn(Transaction.RENTAL_AGREED)
+		rental = self._create_txn(Transaction.RENTAL_ONGOING)
+		with patch('transaction.management.commands.dispatch_temporal_events.Command.deliver', new_callable=AsyncMock) as deliver:
+			call_command('dispatch_temporal_events', '--adopt')
+		deliver.assert_awaited_once()
+		self.assertTrue(WorkflowEvent.objects.filter(transaction=agreement, event_type='agreement.workflow.start').exists())
+		rental.refresh_from_db()
+		self.assertTrue(rental.temporal_return_owned)
+		self.assertTrue(WorkflowEvent.objects.filter(transaction=rental, event_type='return.workflow.start').exists())
+
 	@override_settings(OPERATIONAL_ALERT_RECIPIENTS=('operator@example.test',))
 	@patch('django.core.mail.send_mail')
 	def test_temporal_monitor_alerts_once_for_stale_owned_event(self, send_mail):

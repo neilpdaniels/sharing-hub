@@ -30,21 +30,27 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--limit', type=int, default=100)
         parser.add_argument('--watch', action='store_true', help='Keep polling for pending events.')
+        parser.add_argument('--adopt', action='store_true', help='Queue eligible agreements and returns while watching.')
 
     def handle(self, *args, **options):
         if options['limit'] < 1:
             raise CommandError('--limit must be greater than zero')
         while True:
-            events = list(WorkflowEvent.objects.filter(delivered_at__isnull=True).order_by('attempts', 'id')[:options['limit']])
-            if events:
-                try:
+            try:
+                if options['adopt']:
+                    from transaction.tasks import assign_active_returns_to_temporal, assign_agreements_to_temporal
+                    assign_agreements_to_temporal.run()
+                    assign_active_returns_to_temporal.run()
+                events = list(WorkflowEvent.objects.filter(delivered_at__isnull=True).order_by('attempts', 'id')[:options['limit']])
+                if events:
                     asyncio.run(self.deliver(events))
-                except Exception as exc:
-                    if not options['watch']:
-                        raise
-                    self.stderr.write(f'Temporal delivery failed; retrying: {exc}')
-            elif not options['watch']:
-                self.stdout.write('No pending events.')
+                elif not options['watch']:
+                    self.stdout.write('No pending events.')
+            except Exception as exc:
+                if not options['watch']:
+                    raise
+                close_old_connections()
+                self.stderr.write(f'Temporal delivery failed; retrying: {exc}')
             if not options['watch']:
                 return
             time.sleep(10)

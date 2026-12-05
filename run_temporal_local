@@ -52,7 +52,11 @@ fi
 
 uv run python manage.py run_temporal_worker > "$ROOT_DIR/logs/temporal-worker.log" 2>&1 &
 worker_pid=$!
-uv run python manage.py dispatch_temporal_events --watch > "$ROOT_DIR/logs/temporal-dispatcher.log" 2>&1 &
+dispatcher_args=(--watch)
+if [[ "${TEMPORAL_RETURN_AUTO_ASSIGN:-0}" == "1" ]]; then
+  dispatcher_args+=(--adopt)
+fi
+uv run python manage.py dispatch_temporal_events "${dispatcher_args[@]}" > "$ROOT_DIR/logs/temporal-dispatcher.log" 2>&1 &
 dispatcher_pid=$!
 
 echo 'Temporal development server, worker and dispatcher started. Press Ctrl-C to stop them.'

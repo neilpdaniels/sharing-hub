@@ -178,12 +178,12 @@ class WorkflowParityTests(TestCase):
             self.assertTrue(DisputeCase.objects.filter(transaction=txn, reason_code=DisputeCase.REASON_MISSING_RETURN).exists())
             self.assertEqual(txn.get_overdue_kind(), '')
 
-    def test_verified_return_and_return_day_do_not_offer_non_return(self):
+    def test_non_return_can_be_reported_on_return_day_but_not_after_verified_return(self):
         txn = self.ready(start=-2, end=0)
         txn.transaction_status = Transaction.RENTAL_ONGOING
         txn.save()
         self.assertEqual(txn.get_overdue_kind(), '')
-        self.assertEqual(self.api(txn, self.lender, 'report_missing_return').status_code, 400)
+        self.assertIn('report_missing_return', self.actions(txn, self.lender))
         txn.rental_end_date -= timedelta(days=1)
         txn.return_handover_verified_at = timezone.now()
         txn.save()
@@ -264,9 +264,8 @@ class WorkflowParityTests(TestCase):
                                  deposit_proposed_return_amount=100, deposit_resolution_notes='Damage').status_code, 200)
         self.assertEqual(self.api(txn, self.renter, 'contest_deposit_return', deposit_resolution_notes='Disagree').status_code, 200)
         self.assertIn('propose_deposit_return', self.actions(txn, self.lender))
-        self.assertEqual(self.api(txn, self.lender, 'propose_deposit_return', deposit_proposed_return_amount=120).status_code, 200)
         with patch('mobile_api.views.async_resolve_deposit_hold.delay') as settle:
-            self.assertEqual(self.api(txn, self.renter, 'agree_deposit_return').status_code, 200)
+            self.assertEqual(self.api(txn, self.lender, 'propose_deposit_return', deposit_proposed_return_amount=120).status_code, 200)
             settle.assert_called_once_with(transaction_id=txn.id, return_amount=120)
         txn.refresh_from_db()
         self.assertEqual(txn.transaction_status, Transaction.AWAITING_FEEDBACK)

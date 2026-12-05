@@ -36,6 +36,13 @@ jobs:
           DJANGO_SECRET_KEY: ci-check-secret-key
         run: uv run python manage.py check
 
+      - name: Test transaction and Temporal workflows
+        env:
+          DJANGO_SETTINGS_MODULE: rentalution.settings.test
+          RENTALUTION_SECRET_KEY: ci-check-secret-key
+          DJANGO_SECRET_KEY: ci-check-secret-key
+        run: uv run python manage.py test transaction mobile_api
+
       - name: Run Flake8
         run: uv run flake8
 
@@ -162,10 +169,14 @@ jobs:
             stage 'reload observability containers'
             docker compose -f docker-compose.prod.yml up -d --force-recreate loki alloy grafana container-watchdog log-reviewer
             stage 'wait for required containers'
+            required_services='web db redis worker video-worker catalog-ai-worker beat flower container-watchdog log-reviewer loki alloy grafana uptime-kuma'
+            if docker compose -f docker-compose.prod.yml config --services | grep -qx temporal-worker; then
+              required_services="$required_services temporal-worker temporal-dispatcher"
+            fi
             for attempt in $(seq 1 30); do
               running_services="$(docker compose -f docker-compose.prod.yml ps --status running --services)"
               missing_services=""
-              for service in web db redis worker video-worker catalog-ai-worker beat flower container-watchdog log-reviewer loki alloy grafana uptime-kuma; do
+              for service in $required_services; do
                 echo "$running_services" | grep -qx "$service" || missing_services="$missing_services $service"
               done
               if [ -z "$missing_services" ]; then
@@ -200,6 +211,19 @@ jobs:
               printf '%s\n' "$worker_ping" >&2
               docker compose -f docker-compose.prod.yml logs --tail=100 worker video-worker catalog-ai-worker
               exit 1
+            fi
+            if docker compose -f docker-compose.prod.yml config --services | grep -qx temporal-worker; then
+              stage 'verify Temporal connectivity'
+              docker compose -f docker-compose.prod.yml exec -T temporal-worker python -c '
+            import asyncio
+            import os
+            from temporalio.client import Client
+
+            async def verify():
+                await Client.connect(os.environ.get("TEMPORAL_ADDRESS", "localhost:7233"), namespace=os.environ.get("TEMPORAL_NAMESPACE", "default"))
+
+            asyncio.run(verify())
+            '
             fi
             stage 'verify Flower'
             docker compose -f docker-compose.prod.yml exec -T flower python -c '

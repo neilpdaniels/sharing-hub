@@ -23,12 +23,12 @@ Reporting a missing return writes an event in the same database transaction as t
 
 The return workflow can take ownership of an individual active booking through `assign_temporal_return`. It sends a warning, persists the warning time, waits until the later of 23:30 UK time or 150 minutes after the warning, checks the booking under a database lock, and processes the deposit through a retrying Stripe activity. The legacy return task excludes Temporal-owned bookings. Automatic adoption of active rentals can be enabled with `TEMPORAL_RETURN_AUTO_ASSIGN=1`; it requires Celery beat, the dispatcher and the Temporal worker to be running. This is an initial implementation and requires end-to-end payment, concurrency, recovery, and migration verification before production use. Agreement handling remains outstanding.
 
-For local development, start a Temporal development server separately. With the local database migrated and the server available, run the following in separate terminals:
+For local development, install the Temporal CLI and run `./run_temporal_local` in a terminal. It migrates the local database and starts a persistent development server, worker and dispatcher. Assign an active booking in another terminal:
 
 ```bash
-uv run python manage.py run_temporal_worker --settings=rentalution.settings.local
-uv run python manage.py dispatch_temporal_events --watch --settings=rentalution.settings.local
 uv run python manage.py assign_temporal_return TRANSACTION_ID --settings=rentalution.settings.local
 ```
 
 Set `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE` and `TEMPORAL_TASK_QUEUE` to override the local defaults. Assignment is explicit unless automatic adoption is enabled, and the dispatcher must stay running. Run the development server with persistent storage if workflows must survive a restart. The production Compose file contains optional worker and dispatcher services under the `temporal` profile. Production deployment also needs a persistent Temporal service, private connectivity and operational monitoring.
+
+The local Django settings run Celery eagerly and skip Celery beat, so use explicit assignment for local development. In production, set `COMPOSE_PROFILES=temporal` and configure `TEMPORAL_ADDRESS` to a reachable persistent service before enabling `TEMPORAL_RETURN_AUTO_ASSIGN=1`. The application image already installs the Temporal Python SDK through `uv.lock`.

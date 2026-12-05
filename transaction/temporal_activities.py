@@ -94,11 +94,13 @@ def settle_return_deposit(transaction_id: int) -> str:
         status = (getattr(refund, 'status', '') or '').lower()
         if status != 'succeeded':
             raise RuntimeError(f'Stripe refund {pending_refund.stripe_object_id} is {status or "pending"}')
-        result = {'ok': True}
+        result = {'ok': True, 'returned_amount': context['refund_amount']}
     else:
         result = stripe_connect_service.resolve_deposit_hold(transaction=txn, return_amount=txn.deposit)
     if not result.get('ok') or result.get('refund_pending'):
         raise RuntimeError(result.get('error') or 'Stripe refund is still pending')
+    if round(float(result.get('returned_amount', 0)), 2) != round(float(txn.deposit), 2):
+        raise RuntimeError('Stripe did not confirm the full deposit amount was returned')
     with db_transaction.atomic():
         txn = Transaction.objects.select_for_update().get(pk=transaction_id)
         if txn.temporal_return_owned and txn.return_auto_resolved_at and txn.deposit_status == txn.DEPOSIT_PENDING:

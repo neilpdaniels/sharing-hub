@@ -1067,11 +1067,41 @@ class PendingReminderWorkflowTests(TestCase):
 			settle_return_deposit(txn.id)
 		txn.refresh_from_db()
 		self.assertEqual(txn.deposit_status, Transaction.DEPOSIT_PENDING)
-		resolve.return_value = {'ok': True}
+		resolve.return_value = {'ok': True, 'returned_amount': 0}
+		with self.assertRaisesRegex(RuntimeError, 'full deposit amount'):
+			settle_return_deposit(txn.id)
+		resolve.return_value = {'ok': True, 'returned_amount': txn.deposit}
 		self.assertEqual(settle_return_deposit(txn.id), 'done')
 		txn.refresh_from_db()
 		self.assertEqual(txn.deposit_status, Transaction.DEPOSIT_RETURNED_FULL)
 		self.assertEqual(txn.transaction_status, Transaction.RENTAL_PROCESS_COMPLETED_NO_FEEDBACK)
+
+	@patch('transaction.stripe_connect.stripe_connect_service._load_stripe_client')
+	@patch('transaction.stripe_connect.stripe_connect_service.resolve_deposit_hold')
+	def test_temporal_pending_refund_is_retrieved_before_completion(self, resolve, load_client):
+		from types import SimpleNamespace
+		from transaction.temporal_activities import settle_return_deposit
+		txn = self._create_txn(Transaction.RENTAL_RETURNED_DEPOSIT_PENDING)
+		txn.temporal_return_owned = True
+		txn.return_auto_resolved_at = timezone.now()
+		txn.deposit_status = Transaction.DEPOSIT_PENDING
+		txn.save(update_fields=['temporal_return_owned', 'return_auto_resolved_at', 'deposit_status', 'amended'])
+		PaymentAttempt.objects.create(
+			transaction=txn, status=PaymentAttempt.STATUS_PENDING,
+			failure_point=PaymentAttempt.POINT_DEPOSIT_SETTLEMENT,
+			stripe_object_id='re_pending', context={'award_amount': 0, 'refund_amount': txn.deposit},
+		)
+		from unittest.mock import Mock
+		stripe = Mock()
+		load_client.return_value = (stripe, None)
+		stripe.Refund.retrieve.return_value = SimpleNamespace(status='pending')
+		with self.assertRaisesRegex(RuntimeError, 'pending'):
+			settle_return_deposit(txn.id)
+		stripe.Refund.retrieve.return_value = SimpleNamespace(status='succeeded')
+		self.assertEqual(settle_return_deposit(txn.id), 'done')
+		resolve.assert_not_called()
+		txn.refresh_from_db()
+		self.assertEqual(txn.deposit_status, Transaction.DEPOSIT_RETURNED_FULL)
 
 	def test_return_policy_auto_closes_and_returns_a_zero_deposit(self):
 		now = timezone.make_aware(
@@ -1259,6 +1289,7 @@ class TransitionNotificationTests(TestCase):
 			price_as_pct_spot_value=30,
 		)
 
+	@override_settings(TRANSACTION_MAJOR_NOTIFICATION_STATUSES=['RAGR'])
 	def test_major_transition_creates_email_enabled_system_message(self):
 		txn = self._create_txn()
 		txn.prev_transaction_status = txn.transaction_status

@@ -60,6 +60,14 @@ fi
 check_var ENVIRONMENT_NAME
 check_var ENVIRONMENT_COLOR
 
+if [ "${TEMPORAL_RETURN_AUTO_ASSIGN:-0}" = "1" ]; then
+    check_var TEMPORAL_ADDRESS
+    case ",${COMPOSE_PROFILES:-}," in
+        *,temporal,*) ;;
+        *) printf '%s\n' 'TEMPORAL_RETURN_AUTO_ASSIGN=1 requires temporal in COMPOSE_PROFILES.' >&2; exit 1 ;;
+    esac
+fi
+
 if [ -n "$missing" ]; then
     printf 'Missing or blank environment variables:\n'
     printf '%b' "$missing"

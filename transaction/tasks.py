@@ -190,7 +190,11 @@ def restore_archived_condition_media(evidence):
         raise ConditionMediaArchiveError('Archived evidence has no restoration manifest.')
     storage = evidence.video.storage
     moves = []
+    seen_names = set()
     for name, original_name in files.items():
+        if original_name in seen_names:
+            continue
+        seen_names.add(original_name)
         source = _archive_path(original_name)
         try:
             destination = Path(storage.path(original_name)).resolve()

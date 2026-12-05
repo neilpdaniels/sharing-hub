@@ -30,8 +30,6 @@ def get_transaction_notification_payload(user, session=None):
         # code exists, entering it is more useful than re-offering evidence.
         if 'confirm_no_collection' in actions:
             return True, 'Confirm whether collection happened'
-        if 'report_missing_return' in actions:
-            return True, 'Confirm whether the item was returned'
         if actions.intersection({
             'add_deposit_card', 'use_existing_card', 'confirm_stripe_card',
         }):
@@ -44,6 +42,8 @@ def get_transaction_notification_payload(user, session=None):
             'confirm_return_evidence', 'submit_lender_return_evidence',
         }):
             return True, 'Review return evidence — confirm or submit counter-evidence'
+        if 'report_missing_return' in actions:
+            return True, 'Confirm whether the item was returned'
         if actions.intersection({
             'agree_deposit_return', 'contest_deposit_return',
         }):

@@ -1,12 +1,22 @@
-from django.test import SimpleTestCase
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+
+from django.contrib.auth.models import User
+from django.test import SimpleTestCase, TransactionTestCase
+from django.utils import timezone
 from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
 from datetime import timedelta
 
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from temporalio import activity
+from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
 from transaction.temporal_workflows import RentalEventObserver, ReturnDeadlineObserver, RentalReturnWorkflow
+from transaction.temporal_activities import prepare_return_warning, begin_return_resolution, settle_return_deposit
+from transaction.models import Transaction
+from common.models import Category, Product
 
 
 class RentalEventObserverTests(SimpleTestCase):
@@ -21,6 +31,20 @@ class RentalEventObserverTests(SimpleTestCase):
 
 
 class RentalEventObserverIntegrationTests(IsolatedAsyncioTestCase):
+    async def test_signal_with_start_retries_do_not_duplicate_events(self):
+        async with await WorkflowEnvironment.start_time_skipping() as environment:
+            async with Worker(environment.client, task_queue='signal-start-test', workflows=[RentalEventObserver]):
+                event = {'event_id': 'retry-1', 'event_type': 'return.reported_missing', 'payload': {}}
+                for _ in range(2):
+                    handle = await environment.client.start_workflow(
+                        RentalEventObserver.run, 7, id='signal-start-test-7', task_queue='signal-start-test',
+                        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+                        id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+                        start_signal='record_event', start_signal_args=[event],
+                    )
+                self.assertEqual(await handle.query(RentalEventObserver.recorded_events), [event])
+                await handle.cancel()
+
     async def test_return_workflow_runs_warning_resolution_and_settlement(self):
         calls = []
         async with await WorkflowEnvironment.start_time_skipping() as environment:
@@ -87,3 +111,58 @@ class RentalEventObserverIntegrationTests(IsolatedAsyncioTestCase):
                 await environment.sleep(timedelta(minutes=6))
                 await handle.signal(ReturnDeadlineObserver.report_missing)
                 self.assertEqual(await handle.result(), 'missing_reported')
+
+
+class RentalReturnDatabaseIntegrationTests(TransactionTestCase):
+    def _booking(self, deposit):
+        lender = User.objects.create_user(username='temporal-integration-lender')
+        renter = User.objects.create_user(username='temporal-integration-renter')
+        category = Category.objects.create(title='Temporal integration')
+        product = Product.objects.create(category_id=category, name='Integration item')
+        return Transaction.objects.create(
+            user_passive=lender, user_aggressive=renter, product=product,
+            transaction_status=Transaction.RENTAL_ONGOING,
+            prev_transaction_status=Transaction.RENTAL_AGREED,
+            rental_start_date=timezone.localdate() - timedelta(days=3),
+            rental_end_date=timezone.localdate() - timedelta(days=1),
+            return_auto_resolution_eod_alert_at=timezone.now() - timedelta(days=1),
+            temporal_return_owned=True, price=10, deposit=deposit,
+            current_spot_value=10, price_as_pct_spot_value=100,
+        )
+
+    def _run_workflow(self, txn):
+        async def run_workflow():
+            async with await WorkflowEnvironment.start_time_skipping() as environment:
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    async with Worker(
+                        environment.client, task_queue='return-database-test',
+                        workflows=[RentalReturnWorkflow],
+                        activities=[prepare_return_warning, begin_return_resolution, settle_return_deposit],
+                        activity_executor=executor,
+                    ):
+                        return await environment.client.execute_workflow(
+                            RentalReturnWorkflow.run, txn.pk,
+                            id='return-database-test', task_queue='return-database-test',
+                        )
+
+        return asyncio.run(run_workflow())
+
+    def test_worker_resolves_a_real_zero_deposit_booking(self):
+        txn = self._booking(0)
+        self.assertEqual(self._run_workflow(txn), 'done')
+        txn.refresh_from_db()
+        self.assertEqual(txn.transaction_status, Transaction.RENTAL_PROCESS_COMPLETED_NO_FEEDBACK)
+        self.assertEqual(txn.deposit_status, Transaction.DEPOSIT_RETURNED_FULL)
+
+    @patch('transaction.stripe_connect.stripe_connect_service.resolve_deposit_hold')
+    def test_worker_retries_stripe_failure_before_finishing(self, resolve):
+        txn = self._booking(50)
+        resolve.side_effect = [
+            {'ok': False, 'error': 'Temporary Stripe failure'},
+            {'ok': True, 'returned_amount': 50},
+        ]
+        self.assertEqual(self._run_workflow(txn), 'done')
+        self.assertEqual(resolve.call_count, 2)
+        txn.refresh_from_db()
+        self.assertEqual(txn.transaction_status, Transaction.RENTAL_PROCESS_COMPLETED_NO_FEEDBACK)
+        self.assertEqual(txn.deposit_status, Transaction.DEPOSIT_RETURNED_FULL)

@@ -317,8 +317,22 @@ class WorkflowParityTests(TestCase):
         self.assertNotIn('confirm_renter_contract', self.actions(txn, self.renter))
         self.assertIn('reinitiate_lender_contract', self.actions(txn, self.lender))
         self.assertEqual(self.api(txn, self.renter, 'confirm_renter_contract').status_code, 400)
-        self.assertEqual(self.api(txn, self.lender, 'reinitiate_lender_contract').status_code, 200)
+        response = self.api(txn, self.lender, 'reinitiate_lender_contract')
+        self.assertEqual(response.status_code, 200)
+        txn.refresh_from_db()
+        from zoneinfo import ZoneInfo
+        deadline = timezone.localtime(txn.get_contract_deadline(), ZoneInfo('Europe/London'))
+        self.assertIn(deadline.strftime('%d %b %Y at %H:%M UK time'), response.json()['message'])
         self.assertIn('confirm_renter_contract', self.actions(txn, self.renter))
+
+    def test_expired_confirmation_after_start_offers_no_collection(self):
+        txn = self.ready(start=-1)
+        txn.renter_agreed_at = None
+        txn.lender_agreed_at = timezone.now() - timedelta(days=2)
+        txn.save()
+        self.assertNotIn('reinitiate_lender_contract', self.actions(txn, self.lender))
+        self.assertIn('confirm_no_collection', self.actions(txn, self.lender))
+        self.assertEqual(self.api(txn, self.lender, 'reinitiate_lender_contract').status_code, 400)
 
     def test_web_code_is_only_rendered_to_the_presenting_party(self):
         txn = self.ready()

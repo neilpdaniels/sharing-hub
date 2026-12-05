@@ -4,6 +4,7 @@ import logging
 import random
 import re
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.contrib.auth.forms import PasswordChangeForm, PasswordResetForm
@@ -2666,14 +2667,16 @@ class TransactionActionView(TransactionAccessMixin, APIView):
                 raise ValidationError('Borrower still has time to confirm.')
             txn.lender_agreed_at = timezone.now()
             txn.save(update_fields=['lender_agreed_at', 'amended'])
+            new_deadline = timezone.localtime(txn.get_contract_deadline(), ZoneInfo('Europe/London'))
+            deadline_text = new_deadline.strftime('%d %b %Y at %H:%M UK time')
             self._system_message(
                 txn,
                 txn.user_passive,
                 txn.user_aggressive,
                 f'Rental Agreement - Re-sent {txn.transaction_reference}',
-                'Lender re-sent confirmation request. 24-hour confirmation window restarted.',
+                f'Lender re-sent the confirmation request. Please confirm by {deadline_text}.',
             )
-            return Response({'status': 'ok', 'message': 'Confirmation request re-sent.'})
+            return Response({'status': 'ok', 'message': f'Confirmation request re-sent. The deadline is {deadline_text}.'})
 
         if action == 'confirm_renter_contract' and is_renter and txn.transaction_status == txn.RENTAL_AGREED and txn.lender_agreed_at and not txn.renter_agreed_at:
             txn.renter_agreed_at = timezone.now()

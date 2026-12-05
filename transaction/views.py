@@ -1758,6 +1758,8 @@ Transaction Ref: {txn.transaction_reference}"""
                 # Extend the deadline by resetting lender_agreed_at to now
                 txn.lender_agreed_at = timezone.now()
                 txn.save()
+                new_deadline = timezone.localtime(txn.get_contract_deadline(), ZoneInfo('Europe/London'))
+                deadline_text = new_deadline.strftime('%d %b %Y at %H:%M UK time')
                 # Send a fresh confirmation request to borrower
                 contract_msg = f"""Lender has re-sent the rental confirmation request.
 
@@ -1767,7 +1769,7 @@ Rental Terms:
 - Price: £{txn.price}/day
 - Deposit: £{txn.deposit}
 
-Please confirm to proceed with this rental. You have 24 hours to confirm, or until the rental start date, whichever is sooner.
+Please confirm to proceed with this rental by {deadline_text}.
 
 Transaction Ref: {txn.transaction_reference}"""
                 TransactionMessage.objects.create(
@@ -1777,7 +1779,7 @@ Transaction Ref: {txn.transaction_reference}"""
                     subject=f'Rental Agreement - Re-sent (Please Confirm) {txn.transaction_reference}',
                     description=contract_msg,
                 )
-                messages.success(request, 'Confirmation request re-sent to borrower. 24-hour window restarted.')
+                messages.success(request, f'Confirmation request re-sent. The deadline is {deadline_text}.')
 
         elif action == 'confirm_renter_contract' and is_renter and txn.transaction_status == txn.RENTAL_AGREED and txn.lender_agreed_at and not txn.renter_agreed_at:
             contract_deadline = _get_contract_deadline(txn)

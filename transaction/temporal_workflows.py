@@ -77,6 +77,14 @@ class ReturnDeadlineObserver:
 class RentalReturnWorkflow:
     """Drive return warning and settlement for one Temporal-owned booking."""
 
+    def __init__(self):
+        self.recheck_requested = False
+
+    @workflow.signal
+    def record_event(self, event: dict) -> None:
+        if event.get('event_type') == 'return.reported_missing':
+            self.recheck_requested = True
+
     @workflow.run
     async def run(self, transaction_id: int) -> str:
         policy = RetryPolicy(initial_interval=timedelta(seconds=30), maximum_interval=timedelta(hours=1))
@@ -90,7 +98,14 @@ class RentalReturnWorkflow:
             when = datetime.fromisoformat(result.get('wait_until') or result['deadline'])
             # Re-read Django periodically so changed dates or a completed return
             # do not leave this workflow asleep until a stale deadline.
-            await asyncio.sleep(min(3600, max(0, (when - workflow.now()).total_seconds())))
+            delay = min(3600, max(0, (when - workflow.now()).total_seconds()))
+            try:
+                await workflow.wait_condition(lambda: self.recheck_requested, timeout=timedelta(seconds=delay))
+            except asyncio.TimeoutError:
+                pass
+            if self.recheck_requested:
+                self.recheck_requested = False
+                continue
             if workflow.now() < when:
                 continue
             if 'wait_until' in result:

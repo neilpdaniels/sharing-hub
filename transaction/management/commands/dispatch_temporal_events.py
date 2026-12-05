@@ -12,7 +12,7 @@ from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from transaction.models import WorkflowEvent
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
-from transaction.temporal_workflows import RentalEventObserver, RentalReturnWorkflow
+from transaction.temporal_workflows import RentalReturnWorkflow
 
 
 class Command(BaseCommand):
@@ -55,26 +55,22 @@ class Command(BaseCommand):
                 'payload': event.payload,
             }
             try:
-                if event.event_type == 'return.workflow.start':
+                if event.event_type in ('return.workflow.start', 'return.reported_missing'):
                     try:
+                        kwargs = {}
+                        if event.event_type == 'return.reported_missing':
+                            kwargs = {'start_signal': 'record_event', 'start_signal_args': [message]}
                         await client.start_workflow(
                             RentalReturnWorkflow.run, event.transaction_id,
                             id=f'rental-return-{event.transaction_id}', task_queue=task_queue,
                             id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
                             id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
-                            rpc_timeout=timedelta(seconds=10),
+                            rpc_timeout=timedelta(seconds=10), **kwargs,
                         )
                     except WorkflowAlreadyStartedError:
                         pass
                 else:
-                    await client.start_workflow(
-                        RentalEventObserver.run, event.transaction_id,
-                        id=f'rental-observer-{event.transaction_id}', task_queue=task_queue,
-                        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-                        id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
-                        start_signal='record_event', start_signal_args=[message],
-                        rpc_timeout=timedelta(seconds=10),
-                    )
+                    raise ValueError(f'Unknown workflow event type: {event.event_type}')
             except Exception as exc:
                 failures += 1
                 await sync_to_async(WorkflowEvent.objects.filter(pk=event.pk, delivered_at__isnull=True).update)(

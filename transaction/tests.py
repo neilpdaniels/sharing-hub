@@ -1086,7 +1086,7 @@ class PendingReminderWorkflowTests(TestCase):
 		txn.return_auto_resolved_at = timezone.now()
 		txn.deposit_status = Transaction.DEPOSIT_PENDING
 		txn.save(update_fields=['temporal_return_owned', 'return_auto_resolved_at', 'deposit_status', 'amended'])
-		PaymentAttempt.objects.create(
+		attempt = PaymentAttempt.objects.create(
 			transaction=txn, status=PaymentAttempt.STATUS_PENDING,
 			failure_point=PaymentAttempt.POINT_DEPOSIT_SETTLEMENT,
 			stripe_object_id='re_pending', context={'award_amount': 0, 'refund_amount': txn.deposit},
@@ -1097,6 +1097,9 @@ class PendingReminderWorkflowTests(TestCase):
 		stripe.Refund.retrieve.return_value = SimpleNamespace(status='pending')
 		with self.assertRaisesRegex(RuntimeError, 'pending'):
 			settle_return_deposit(txn.id)
+		# Stripe's webhook may update the attempt before the activity retries.
+		attempt.status = PaymentAttempt.STATUS_SUCCESS
+		attempt.save(update_fields=['status'])
 		stripe.Refund.retrieve.return_value = SimpleNamespace(status='succeeded')
 		self.assertEqual(settle_return_deposit(txn.id), 'done')
 		resolve.assert_not_called()

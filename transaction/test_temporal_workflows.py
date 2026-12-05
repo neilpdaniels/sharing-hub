@@ -33,6 +33,29 @@ class RentalEventObserverTests(SimpleTestCase):
 
 
 class RentalEventObserverIntegrationTests(IsolatedAsyncioTestCase):
+    async def test_missing_report_wakes_the_actual_return_workflow(self):
+        calls = []
+        async with await WorkflowEnvironment.start_time_skipping() as environment:
+            now = await environment.get_current_time()
+
+            @activity.defn(name='prepare_return_warning')
+            async def warning(transaction_id: int) -> dict:
+                calls.append(transaction_id)
+                if len(calls) == 1:
+                    return {'active': True, 'wait_until': (now + timedelta(days=7)).isoformat()}
+                return {'active': False}
+
+            async with Worker(environment.client, task_queue='wake-return-test',
+                              workflows=[RentalReturnWorkflow], activities=[warning]):
+                handle = await environment.client.start_workflow(
+                    RentalReturnWorkflow.run, 42, id='wake-return-test-42', task_queue='wake-return-test',
+                )
+                await handle.signal(RentalReturnWorkflow.record_event, {
+                    'event_id': 'report-1', 'event_type': 'return.reported_missing', 'payload': {},
+                })
+                self.assertEqual(await handle.result(), 'stopped')
+            self.assertEqual(calls, [42, 42])
+
     async def test_signal_with_start_retries_do_not_duplicate_events(self):
         async with await WorkflowEnvironment.start_time_skipping() as environment:
             async with Worker(environment.client, task_queue='signal-start-test', workflows=[RentalEventObserver]):

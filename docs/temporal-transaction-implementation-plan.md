@@ -19,7 +19,7 @@ For local development, run a Temporal development server and a worker separately
 
 ## Initial status
 
-Reporting a missing return writes an event in the same database transaction as the dispute. The dispatcher delivers events using stable workflow IDs. The event observer deduplicates event IDs and exposes them through a Temporal query.
+Reporting a missing return writes an event in the same database transaction as the dispute. The dispatcher delivers events using stable workflow IDs. Missing-return events signal the return workflow to recheck the booking immediately; repeated signals are safe because the locked database state remains authoritative.
 
 The return workflow can take ownership of an individual active booking through `assign_temporal_return`. It sends a warning, persists the warning time, waits until the later of 23:30 UK time or 150 minutes after the warning, checks the booking under a database lock, and processes the deposit through a retrying Stripe activity. The legacy return task excludes Temporal-owned bookings. Automatic adoption of active rentals can be enabled with `TEMPORAL_RETURN_AUTO_ASSIGN=1`; it requires Celery beat, the dispatcher and the Temporal worker to be running. This is an initial implementation and requires end-to-end payment, concurrency, recovery, and migration verification before production use. Agreement handling remains outstanding.
 

@@ -95,23 +95,22 @@ def settle_return_deposit(transaction_id: int) -> str:
         return 'done'
     if txn.transaction_status != txn.RENTAL_RETURNED_DEPOSIT_PENDING or txn.deposit_status != txn.DEPOSIT_PENDING:
         return 'stopped'
-    pending_refund = txn.payment_attempts.filter(
+    existing_refund = txn.payment_attempts.filter(
         failure_point=PaymentAttempt.POINT_DEPOSIT_SETTLEMENT,
-        status=PaymentAttempt.STATUS_PENDING,
         stripe_object_id__startswith='re_',
     ).order_by('-created_at').first()
-    if pending_refund:
-        context = pending_refund.context or {}
+    if existing_refund:
+        context = existing_refund.context or {}
         if (float(context.get('award_amount', -1)) != 0 or
                 round(float(context.get('refund_amount', -1)), 2) != round(float(txn.deposit), 2)):
             raise RuntimeError('Existing pending refund does not match the full deposit return; review required')
         stripe, error = stripe_connect_service._load_stripe_client()
         if error:
             raise RuntimeError(error.get('error', 'Stripe is unavailable'))
-        refund = stripe.Refund.retrieve(pending_refund.stripe_object_id)
+        refund = stripe.Refund.retrieve(existing_refund.stripe_object_id)
         status = (getattr(refund, 'status', '') or '').lower()
         if status != 'succeeded':
-            raise RuntimeError(f'Stripe refund {pending_refund.stripe_object_id} is {status or "pending"}')
+            raise RuntimeError(f'Stripe refund {existing_refund.stripe_object_id} is {status or "pending"}')
         result = {'ok': True, 'returned_amount': context['refund_amount']}
     else:
         result = stripe_connect_service.resolve_deposit_hold(transaction=txn, return_amount=txn.deposit)

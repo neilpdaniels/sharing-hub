@@ -1054,6 +1054,21 @@ class PendingReminderWorkflowTests(TestCase):
 		self.assertTrue(txn.temporal_return_owned)
 		self.assertEqual(txn.transaction_status, Transaction.RENTAL_ONGOING)
 
+	@override_settings(OPERATIONAL_ALERT_RECIPIENTS=('operator@example.test',))
+	@patch('django.core.mail.send_mail')
+	def test_temporal_monitor_alerts_once_for_stale_owned_event(self, send_mail):
+		from common.models import SiteFailure
+		from transaction.tasks import monitor_temporal_returns
+		txn = self._create_txn(Transaction.RENTAL_ONGOING)
+		txn.temporal_return_owned = True
+		txn.save(update_fields=['temporal_return_owned', 'amended'])
+		event = WorkflowEvent.objects.create(transaction=txn, event_type='return.workflow.start')
+		WorkflowEvent.objects.filter(pk=event.pk).update(created_at=timezone.now() - timedelta(minutes=11))
+		self.assertEqual(monitor_temporal_returns()['stale_events'], 1)
+		self.assertEqual(monitor_temporal_returns()['stale_events'], 1)
+		self.assertEqual(SiteFailure.objects.filter(title='Temporal return processing needs attention').count(), 1)
+		send_mail.assert_called_once()
+
 	@patch('transaction.stripe_connect.stripe_connect_service.resolve_deposit_hold')
 	def test_temporal_settlement_stays_pending_on_stripe_failure(self, resolve):
 		from transaction.temporal_activities import settle_return_deposit

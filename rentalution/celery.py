@@ -29,6 +29,10 @@ app.conf.beat_schedule  = {
         'task': 'transaction.tasks.assign_active_returns_to_temporal',
         'schedule': crontab(minute='*'),
     },
+    'monitor-temporal-returns': {
+        'task': 'transaction.tasks.monitor_temporal_returns',
+        'schedule': crontab(minute='*/5'),
+    },
     # all orders are set to expire at :59 seconds so we'll cron the expiry to work at 00:
     'add-task-order-expiry' : {
         'task': 'transaction.tasks.expireOrders',

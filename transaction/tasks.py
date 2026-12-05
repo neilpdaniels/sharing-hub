@@ -16,7 +16,7 @@ from datetime import timedelta
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import service_account
 
-from common.models import Order, OrderImage
+from common.models import Order, OrderImage, SiteFailure
 from common.emails import send_branded_email
 from account.models import PaymentMethod, Profile
 from account.models import NotificationPreference
@@ -28,6 +28,7 @@ from common.failures import record_site_failure
 
 logger = logging.getLogger(__name__)
 RETURN_RESOLUTION_TIMEZONE = ZoneInfo('Europe/London')
+ACTIVE_RETURN_STATUSES = (Transaction.RENTAL_ONGOING, Transaction.RENTAL_RETURN_DAY_AWAITING_VERIFICATION)
 
 
 @scheduled_task()
@@ -49,6 +50,49 @@ def assign_active_returns_to_temporal():
         except (Transaction.DoesNotExist, ValueError):
             continue
     return {'assigned': assigned}
+
+
+@scheduled_task()
+def monitor_temporal_returns():
+    """Report stale delivery, warning, or deposit work to site operators."""
+    from django.core.mail import send_mail
+    from .models import WorkflowEvent
+
+    now = timezone.now()
+    stale_events = WorkflowEvent.objects.filter(
+        transaction__temporal_return_owned=True, delivered_at__isnull=True,
+        created_at__lt=now - timedelta(minutes=10),
+    ).count()
+    missing_warnings = Transaction.objects.filter(
+        temporal_return_owned=True, transaction_status__in=ACTIVE_RETURN_STATUSES,
+        rental_end_date__lt=Transaction.workflow_today(), return_auto_resolution_eod_alert_at__isnull=True,
+    ).count()
+    overdue_returns = Transaction.objects.filter(
+        temporal_return_owned=True, transaction_status__in=ACTIVE_RETURN_STATUSES,
+        rental_end_date__lte=Transaction.workflow_today(),
+        return_auto_resolution_eod_alert_at__lt=now - timedelta(hours=3),
+    ).count()
+    pending_deposits = Transaction.objects.filter(
+        temporal_return_owned=True, return_auto_resolved_at__lt=now - timedelta(hours=1),
+        transaction_status=Transaction.RENTAL_RETURNED_DEPOSIT_PENDING,
+        deposit_status=Transaction.DEPOSIT_PENDING,
+    ).count()
+    counts = {'stale_events': stale_events, 'missing_warnings': missing_warnings,
+              'overdue_returns': overdue_returns, 'pending_deposits': pending_deposits}
+    if not any(counts.values()):
+        return counts
+    title = 'Temporal return processing needs attention'
+    if SiteFailure.objects.filter(title=title, created_at__gte=now - timedelta(hours=1)).exists():
+        return counts
+    details = ', '.join(f'{key}: {value}' for key, value in counts.items())
+    record_site_failure(title, details=details, context=counts)
+    recipients = getattr(settings, 'OPERATIONAL_ALERT_RECIPIENTS', ())
+    if recipients:
+        try:
+            send_mail(title, details, settings.DEFAULT_FROM_EMAIL, recipients)
+        except Exception:
+            logger.exception('Failed to email Temporal return monitoring alert')
+    return counts
 
 
 # Evidence connected to an unresolved or historic dispute is deliberately

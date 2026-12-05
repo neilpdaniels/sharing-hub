@@ -13,7 +13,7 @@ from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from transaction.models import WorkflowEvent
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
-from transaction.temporal_workflows import RentalReturnWorkflow
+from transaction.temporal_workflows import RentalReturnWorkflow, RentalAgreementWorkflow
 
 
 def update_event(event_id, **fields):
@@ -64,7 +64,21 @@ class Command(BaseCommand):
                 'payload': event.payload,
             }
             try:
-                if event.event_type in ('return.workflow.start', 'return.reported_missing'):
+                if event.event_type in ('agreement.workflow.start', 'agreement.changed'):
+                    try:
+                        kwargs = {}
+                        if event.event_type == 'agreement.changed':
+                            kwargs = {'start_signal': 'record_event', 'start_signal_args': [message]}
+                        await client.start_workflow(
+                            RentalAgreementWorkflow.run, event.transaction_id,
+                            id=f'rental-agreement-{event.transaction_id}', task_queue=task_queue,
+                            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+                            id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+                            rpc_timeout=timedelta(seconds=10), **kwargs,
+                        )
+                    except WorkflowAlreadyStartedError:
+                        pass
+                elif event.event_type in ('return.workflow.start', 'return.reported_missing'):
                     try:
                         kwargs = {}
                         if event.event_type == 'return.reported_missing':

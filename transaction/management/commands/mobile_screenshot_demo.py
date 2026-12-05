@@ -117,6 +117,17 @@ TRANSACTIONS = [
         'message': 'Demo rental for the return workflow. No payment was taken.',
         'agreed': True,
     },
+    {
+        'key': 'agreement-pending',
+        'item_key': 'washer',
+        'status': Transaction.RENTAL_AGREED,
+        'previous_status': Transaction.RENTAL_ENQUIRY,
+        'start_delta': 3,
+        'end_delta': 4,
+        'message': 'Demo agreement awaiting borrower confirmation.',
+        'agreed': True,
+        'borrower_agreed': False,
+    },
 ]
 
 
@@ -275,7 +286,7 @@ class Command(BaseCommand):
                     transaction_status=spec['status'],
                     prev_transaction_status=spec['previous_status'],
                     lender_agreed_at=now if spec['agreed'] else None,
-                    renter_agreed_at=now if spec['agreed'] else None,
+                    renter_agreed_at=now if spec.get('borrower_agreed', spec['agreed']) else None,
                     rental_start_date=today + timedelta(days=spec['start_delta']),
                     rental_end_date=today + timedelta(days=spec['end_delta']),
                     quantity=1,

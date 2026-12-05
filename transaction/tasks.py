@@ -10,6 +10,7 @@ from urllib import request as urllib_request
 
 from django.conf import settings
 from django.db import transaction as db_transaction
+from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 from datetime import timedelta
@@ -53,6 +54,24 @@ def assign_active_returns_to_temporal():
 
 
 @scheduled_task()
+def assign_agreements_to_temporal():
+    """Queue a durable agreement timer when Temporal processing is enabled."""
+    if not getattr(settings, 'TEMPORAL_RETURN_AUTO_ASSIGN', False):
+        return {'assigned': 0}
+    from .management.commands.assign_temporal_agreement import assign_agreement
+
+    ids = Transaction.objects.filter(transaction_status=Transaction.RENTAL_AGREED,
+                                     renter_agreed_at__isnull=True).values_list('id', flat=True)
+    assigned = 0
+    for transaction_id in ids.iterator():
+        try:
+            assigned += int(assign_agreement(transaction_id))
+        except (Transaction.DoesNotExist, ValueError):
+            continue
+    return {'assigned': assigned}
+
+
+@scheduled_task()
 def monitor_temporal_returns():
     """Report stale delivery, warning, or deposit work to site operators."""
     from django.core.mail import send_mail
@@ -60,7 +79,8 @@ def monitor_temporal_returns():
 
     now = timezone.now()
     stale_events = WorkflowEvent.objects.filter(
-        transaction__temporal_return_owned=True, delivered_at__isnull=True,
+        Q(transaction__temporal_return_owned=True) | Q(event_type__in=('agreement.workflow.start', 'agreement.changed')),
+        delivered_at__isnull=True,
         created_at__lt=now - timedelta(minutes=10),
     ).count()
     missing_warnings = Transaction.objects.filter(

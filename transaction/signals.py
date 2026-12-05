@@ -2,7 +2,7 @@ from django.db.models.signals import post_save
 from django.db import transaction as db_transaction
 from django.dispatch import receiver
 from django.conf import settings
-from .models import DisputeCase, Transaction, TransactionMessage
+from .models import DisputeCase, Transaction, TransactionMessage, WorkflowEvent
 from .tasks import send_new_message_push_notification, send_transaction_message_email
 from common.models import System
 from account.models import NotificationPreference
@@ -15,6 +15,19 @@ MAJOR_STATUS_NOTIFICATION_SET = {
     Transaction.DISPUTE_DECIDED,
     Transaction.CANCEL_ACCEPTED,
 }
+
+
+@receiver(post_save, sender=Transaction)
+def enqueue_agreement_change(sender, instance, created, update_fields=None, **kwargs):
+    relevant = {'transaction_status', 'lender_agreed_at', 'renter_agreed_at', 'rental_start_date'}
+    if update_fields is not None and not relevant.intersection(update_fields):
+        return
+    assigned = WorkflowEvent.objects.filter(
+        transaction=instance, event_type='agreement.workflow.start',
+    ).exists()
+    if assigned or (getattr(settings, 'TEMPORAL_RETURN_AUTO_ASSIGN', False)
+                    and instance.transaction_status == instance.RENTAL_AGREED):
+        WorkflowEvent.objects.create(transaction=instance, event_type='agreement.changed')
 
 
 @receiver(post_save, sender=Transaction)

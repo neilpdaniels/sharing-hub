@@ -6,8 +6,8 @@ from django.core.management.base import BaseCommand
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from transaction.temporal_workflows import RentalEventObserver, ReturnDeadlineObserver, RentalReturnWorkflow
-from transaction.temporal_activities import prepare_return_warning, begin_return_resolution, settle_return_deposit
+from transaction.temporal_workflows import RentalEventObserver, ReturnDeadlineObserver, RentalReturnWorkflow, RentalAgreementWorkflow
+from transaction.temporal_activities import prepare_return_warning, begin_return_resolution, settle_return_deposit, check_agreement_deadline
 
 
 class Command(BaseCommand):
@@ -25,8 +25,8 @@ class Command(BaseCommand):
         with ThreadPoolExecutor(max_workers=4) as executor:
             worker = Worker(
                 client, task_queue=task_queue,
-                workflows=[RentalEventObserver, ReturnDeadlineObserver, RentalReturnWorkflow],
-                activities=[prepare_return_warning, begin_return_resolution, settle_return_deposit],
+                workflows=[RentalEventObserver, ReturnDeadlineObserver, RentalReturnWorkflow, RentalAgreementWorkflow],
+                activities=[prepare_return_warning, begin_return_resolution, settle_return_deposit, check_agreement_deadline],
                 activity_executor=executor,
             )
             await worker.run()

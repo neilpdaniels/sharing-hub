@@ -29,6 +29,30 @@ def manage_database_connections(function):
 
 @activity.defn
 @manage_database_connections
+def check_agreement_deadline(transaction_id: int) -> dict:
+    from .models import TransactionMessage
+    from .tasks import _send_system_alert
+
+    with db_transaction.atomic():
+        txn = Transaction.objects.select_for_update().get(pk=transaction_id)
+        if txn.transaction_status != txn.RENTAL_AGREED or txn.renter_agreed_at:
+            return {'active': False}
+        now = timezone.now()
+        deadline = txn.get_contract_deadline()
+        if deadline and now >= deadline:
+            subject = f'Agreement confirmation expired {txn.transaction_reference} {deadline.isoformat()}'
+            if not TransactionMessage.objects.filter(transaction=txn, user_to=txn.user_passive, subject=subject).exists():
+                action = ('Confirm that collection did not happen or contact support to change the dates.'
+                          if txn.rental_start_date and txn.workflow_today() > txn.rental_start_date
+                          else 'You can re-send the agreement for the borrower to confirm.')
+                _send_system_alert(txn=txn, user_from=txn.user_aggressive, user_to=txn.user_passive,
+                                   subject=subject, description=f'The borrower confirmation deadline has passed. {action}')
+        next_check = min(deadline, now + timedelta(hours=1)) if deadline and deadline > now else now + timedelta(hours=1)
+        return {'active': True, 'wait_until': next_check.isoformat()}
+
+
+@activity.defn
+@manage_database_connections
 def prepare_return_warning(transaction_id: int) -> dict:
     from .tasks import _send_system_alert
 

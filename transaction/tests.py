@@ -932,6 +932,33 @@ class PendingReminderWorkflowTests(TestCase):
 			price_as_pct_spot_value=25,
 		)
 
+	@override_settings(TEMPORAL_RETURN_AUTO_ASSIGN=True)
+	def test_temporal_agreement_is_queued_once_and_notifies_on_expiry(self):
+		from transaction.tasks import assign_agreements_to_temporal
+		from transaction.temporal_activities import check_agreement_deadline
+		txn = self._create_txn(Transaction.RENTAL_AGREED)
+		txn.lender_agreed_at = timezone.now() - timedelta(hours=25)
+		txn.save(update_fields=['lender_agreed_at', 'amended'])
+		self.assertEqual(assign_agreements_to_temporal()['assigned'], 1)
+		self.assertEqual(assign_agreements_to_temporal()['assigned'], 0)
+		self.assertTrue(check_agreement_deadline(txn.pk)['active'])
+		self.assertTrue(check_agreement_deadline(txn.pk)['active'])
+		self.assertEqual(TransactionMessage.objects.filter(
+			transaction=txn, user_to=self.lender, subject__startswith='Agreement confirmation expired',
+		).count(), 1)
+		txn.renter_agreed_at = timezone.now()
+		txn.save(update_fields=['renter_agreed_at', 'amended'])
+		self.assertFalse(check_agreement_deadline(txn.pk)['active'])
+
+	@override_settings(TEMPORAL_RETURN_AUTO_ASSIGN=False)
+	def test_manually_assigned_agreement_records_confirmation_event(self):
+		from transaction.management.commands.assign_temporal_agreement import assign_agreement
+		txn = self._create_txn(Transaction.RENTAL_AGREED)
+		self.assertTrue(assign_agreement(txn.pk))
+		txn.renter_agreed_at = timezone.now()
+		txn.save(update_fields=['renter_agreed_at', 'amended'])
+		self.assertTrue(WorkflowEvent.objects.filter(transaction=txn, event_type='agreement.changed').exists())
+
 	def test_contract_counterparty_reminder_with_countdown(self):
 		now = timezone.now().replace(hour=13, minute=0, second=0, microsecond=0)
 		txn = self._create_txn(Transaction.RENTAL_AGREED)

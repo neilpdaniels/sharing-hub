@@ -29,6 +29,10 @@ app.conf.beat_schedule  = {
         'task': 'transaction.tasks.assign_active_returns_to_temporal',
         'schedule': crontab(minute='*'),
     },
+    'assign-agreements-to-temporal': {
+        'task': 'transaction.tasks.assign_agreements_to_temporal',
+        'schedule': crontab(minute='*'),
+    },
     'monitor-temporal-returns': {
         'task': 'transaction.tasks.monitor_temporal_returns',
         'schedule': crontab(minute='*/5'),

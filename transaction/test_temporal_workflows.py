@@ -15,7 +15,7 @@ from temporalio.worker import Worker
 from temporalio import activity
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
-from transaction.temporal_workflows import RentalEventObserver, ReturnDeadlineObserver, RentalReturnWorkflow
+from transaction.temporal_workflows import RentalEventObserver, ReturnDeadlineObserver, RentalReturnWorkflow, RentalAgreementWorkflow
 from transaction.temporal_activities import prepare_return_warning, begin_return_resolution, settle_return_deposit
 from transaction.models import Transaction
 from common.models import Category, Product
@@ -33,6 +33,29 @@ class RentalEventObserverTests(SimpleTestCase):
 
 
 class RentalEventObserverIntegrationTests(IsolatedAsyncioTestCase):
+    async def test_agreement_signal_rechecks_confirmation(self):
+        calls = []
+        async with await WorkflowEnvironment.start_time_skipping() as environment:
+            now = await environment.get_current_time()
+
+            @activity.defn(name='check_agreement_deadline')
+            async def check(transaction_id: int) -> dict:
+                calls.append(transaction_id)
+                if len(calls) == 1:
+                    return {'active': True, 'wait_until': (now + timedelta(hours=1)).isoformat()}
+                return {'active': False}
+
+            async with Worker(environment.client, task_queue='agreement-test',
+                              workflows=[RentalAgreementWorkflow], activities=[check]):
+                handle = await environment.client.start_workflow(
+                    RentalAgreementWorkflow.run, 42, id='agreement-test-42', task_queue='agreement-test',
+                )
+                await handle.signal(RentalAgreementWorkflow.record_event, {
+                    'event_id': 'confirmation-1', 'event_type': 'agreement.changed', 'payload': {},
+                })
+                self.assertEqual(await handle.result(), 'agreement_finished')
+            self.assertEqual(calls, [42, 42])
+
     async def test_missing_report_wakes_the_actual_return_workflow(self):
         calls = []
         async with await WorkflowEnvironment.start_time_skipping() as environment:

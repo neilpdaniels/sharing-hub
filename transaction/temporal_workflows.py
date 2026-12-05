@@ -122,3 +122,36 @@ class RentalReturnWorkflow:
                     start_to_close_timeout=timedelta(minutes=5), retry_policy=policy,
                 )
             return outcome
+
+
+@workflow.defn
+class RentalAgreementWorkflow:
+    """Track the agreement deadline and notify the lender when it expires."""
+
+    def __init__(self):
+        self.recheck_requested = False
+
+    @workflow.signal
+    def record_event(self, event: dict) -> None:
+        if event.get('event_type') == 'agreement.changed':
+            self.recheck_requested = True
+
+    @workflow.run
+    async def run(self, transaction_id: int) -> str:
+        policy = RetryPolicy(initial_interval=timedelta(seconds=30), maximum_interval=timedelta(hours=1))
+        while True:
+            result = await workflow.execute_activity(
+                'check_agreement_deadline', transaction_id,
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=policy,
+            )
+            if not result['active']:
+                return 'agreement_finished'
+            when = datetime.fromisoformat(result['wait_until'])
+            try:
+                await workflow.wait_condition(
+                    lambda: self.recheck_requested,
+                    timeout=timedelta(seconds=max(1, (when - workflow.now()).total_seconds())),
+                )
+            except asyncio.TimeoutError:
+                pass
+            self.recheck_requested = False

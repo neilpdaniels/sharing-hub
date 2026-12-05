@@ -16,7 +16,16 @@ Demo credentials:
 - `mobile-demo-lender@example.test` / `DemoRentalution!2026`
 - `mobile-demo-renter@example.test` / `DemoRentalution!2026`
 
-The dataset creates a separate category that is not attached to the main catalogue, five mock lending listings with generated illustrative photos (including the popcorn machine and petrol plate wacker), and two uncharged sample transactions. All listing copy labels the images and items as local demo data. The mock users are ordinary non-staff accounts. No Stripe API call is made.
+The dataset creates a separate category that is not attached to the main catalogue, five mock lending listings with generated illustrative photos (including the popcorn machine and petrol plate wacker), and three uncharged sample transactions. The ongoing plate-wacker rental has a simulated payment and no deposit, allowing the return flow to be exercised without Stripe. All listing copy labels the images and items as local demo data. The mock users are ordinary non-staff accounts. No Stripe API call is made by the seed.
+
+To exercise Temporal with the ongoing demo rental, start `./run_temporal_local` in a separate terminal. Find the demo transaction ID, then assign it:
+
+```bash
+RENTALUTION_SECRET_KEY=local-temporal-development-only uv run python manage.py shell --settings=rentalution.settings.local -c "from transaction.models import Transaction; print(Transaction.objects.get(transpact_text_status='MOBILE_DEMO:transaction:ongoing').pk)"
+RENTALUTION_SECRET_KEY=local-temporal-development-only uv run python manage.py assign_temporal_return TRANSACTION_ID --settings=rentalution.settings.local
+```
+
+Replace `TRANSACTION_ID` with the number printed by the first command. The lender can report a missing return through the app on the return day. The Temporal UI is available at `http://localhost:8233` while the local starter is running. The workflow waits until at least 23:30 UK time and at least 150 minutes after its warning before resolving an unreported return.
 
 ## Cleanup
 

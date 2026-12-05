@@ -107,6 +107,16 @@ TRANSACTIONS = [
         'message': 'Demo booking for screenshot testing.',
         'agreed': True,
     },
+    {
+        'key': 'ongoing',
+        'item_key': 'compactor',
+        'status': Transaction.RENTAL_ONGOING,
+        'previous_status': Transaction.RENTAL_DAY_AWAITING_VERIFICATION,
+        'start_delta': -1,
+        'end_delta': 0,
+        'message': 'Demo rental for the return workflow. No payment was taken.',
+        'agreed': True,
+    },
 ]
 
 
@@ -270,8 +280,11 @@ class Command(BaseCommand):
                     rental_end_date=today + timedelta(days=spec['end_delta']),
                     quantity=1,
                     price=order.price,
-                    deposit=order.deposit or 0,
-                    payment_status=Transaction.PAYMENT_PENDING,
+                    deposit=0 if spec['key'] == 'ongoing' else order.deposit or 0,
+                    payment_status=(Transaction.PAYMENT_CAPTURED_PLACEHOLDER if spec['key'] == 'ongoing'
+                                    else Transaction.PAYMENT_PENDING),
+                    payment_collected_placeholder=spec['key'] == 'ongoing',
+                    checkout_handover_verified_at=now if spec['key'] == 'ongoing' else None,
                     current_spot_value=100,
                     price_as_pct_spot_value=order.price,
                     enquiry_message=spec['message'],

@@ -1,7 +1,9 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event, Thread
 
 from django.contrib.auth.models import User
+from django.db import close_old_connections, connection, transaction as db_transaction
 from django.test import SimpleTestCase, TransactionTestCase
 from django.utils import timezone
 from unittest import IsolatedAsyncioTestCase
@@ -166,3 +168,53 @@ class RentalReturnDatabaseIntegrationTests(TransactionTestCase):
         txn.refresh_from_db()
         self.assertEqual(txn.transaction_status, Transaction.RENTAL_PROCESS_COMPLETED_NO_FEEDBACK)
         self.assertEqual(txn.deposit_status, Transaction.DEPOSIT_RETURNED_FULL)
+
+    def test_missing_report_wins_when_it_locks_booking_first(self):
+        if connection.vendor != 'postgresql':
+            self.skipTest('PostgreSQL is required to verify row-lock concurrency.')
+        from transaction.overdue import report_non_return
+
+        txn = self._booking(50)
+        report_saved, release_report, closure_finished = Event(), Event(), Event()
+        outcomes, errors = [], []
+
+        def report():
+            close_old_connections()
+            try:
+                with db_transaction.atomic():
+                    current = Transaction.objects.get(pk=txn.pk)
+                    report_non_return(current, current.user_passive)
+                    report_saved.set()
+                    if not release_report.wait(10):
+                        raise RuntimeError('Timed out waiting to commit report')
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                close_old_connections()
+
+        def close():
+            close_old_connections()
+            try:
+                outcomes.append(begin_return_resolution(txn.pk))
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                closure_finished.set()
+                close_old_connections()
+
+        reporter, closer = Thread(target=report), Thread(target=close)
+        reporter.start()
+        try:
+            self.assertTrue(report_saved.wait(10), 'Missing return report did not acquire the row lock')
+            closer.start()
+            self.assertFalse(closure_finished.wait(0.3), 'Closure did not wait for the report transaction')
+        finally:
+            release_report.set()
+            reporter.join(timeout=10)
+            if closer.ident is not None:
+                closer.join(timeout=10)
+        self.assertFalse(errors, errors)
+        self.assertEqual(outcomes, ['stopped'])
+        txn.refresh_from_db()
+        self.assertEqual(txn.transaction_status, Transaction.DISPUTE_REQUESTED)
+        self.assertIsNone(txn.return_auto_resolved_at)

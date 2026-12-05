@@ -49,9 +49,39 @@ jobs:
       - name: Check for hardcoded config values
         run: sh scripts/check_hardcoded_config.sh
 
+  postgres-transaction-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: astral-sh/setup-uv@v3
+      - run: uv sync --frozen
+      - name: Test transaction workflows on PostgreSQL
+        env:
+          DJANGO_SETTINGS_MODULE: rentalution.settings.test_postgres
+          RENTALUTION_SECRET_KEY: ci-check-secret-key
+          TEST_POSTGRES_PASSWORD: postgres
+        run: uv run python manage.py test transaction.test_temporal_workflows transaction.tests.PendingReminderWorkflowTests mobile_api.test_workflow_parity
+
   build_and_push:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: test
+    needs: [test, postgres-transaction-tests]
     runs-on: ubuntu-latest
     permissions:
       contents: read

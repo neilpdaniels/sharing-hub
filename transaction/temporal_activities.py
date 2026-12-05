@@ -1,6 +1,8 @@
 from datetime import datetime, time, timedelta
+from functools import wraps
 from zoneinfo import ZoneInfo
 
+from django.db import close_old_connections, connections
 from django.db import transaction as db_transaction
 from django.utils import timezone
 from temporalio import activity
@@ -12,7 +14,21 @@ UK = ZoneInfo('Europe/London')
 ACTIVE = (Transaction.RENTAL_ONGOING, Transaction.RENTAL_RETURN_DAY_AWAITING_VERIFICATION)
 
 
+def manage_database_connections(function):
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        if not activity.in_activity():
+            return function(*args, **kwargs)
+        close_old_connections()
+        try:
+            return function(*args, **kwargs)
+        finally:
+            connections.close_all()
+    return wrapped
+
+
 @activity.defn
+@manage_database_connections
 def prepare_return_warning(transaction_id: int) -> dict:
     from .tasks import _send_system_alert
 
@@ -41,6 +57,7 @@ def prepare_return_warning(transaction_id: int) -> dict:
 
 
 @activity.defn
+@manage_database_connections
 def begin_return_resolution(transaction_id: int) -> str:
     with db_transaction.atomic():
         txn = Transaction.objects.select_for_update().get(pk=transaction_id)
@@ -67,6 +84,7 @@ def begin_return_resolution(transaction_id: int) -> str:
 
 
 @activity.defn
+@manage_database_connections
 def settle_return_deposit(transaction_id: int) -> str:
     from .stripe_connect import stripe_connect_service
 

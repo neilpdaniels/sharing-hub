@@ -49,6 +49,21 @@ jobs:
       - name: Check for hardcoded config values
         run: sh scripts/check_hardcoded_config.sh
 
+      - name: Check local Temporal Docker server
+        run: |
+          set -eu
+          cleanup() { docker compose -p rentalution-temporal-ci -f docker-compose.temporal.yml down -v; }
+          trap cleanup EXIT
+          docker compose -p rentalution-temporal-ci -f docker-compose.temporal.yml up -d
+          for attempt in $(seq 1 60); do
+            if docker compose -p rentalution-temporal-ci -f docker-compose.temporal.yml exec -T temporal temporal operator cluster health --address 127.0.0.1:7233; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose -p rentalution-temporal-ci -f docker-compose.temporal.yml logs
+          exit 1
+
   postgres-transaction-tests:
     runs-on: ubuntu-latest
     services:

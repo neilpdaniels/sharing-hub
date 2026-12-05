@@ -139,13 +139,19 @@ fi
 echo "Checking and applying pending database migrations..."
 uv run python manage.py migrate --settings="$SETTINGS_MODULE"
 
+temporal_backend_available=0
 if command -v temporal >/dev/null 2>&1; then
+    temporal_backend_available=1
+elif command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    temporal_backend_available=1
+fi
+if [[ "$temporal_backend_available" == "1" ]]; then
     export TEMPORAL_RETURN_AUTO_ASSIGN="${TEMPORAL_RETURN_AUTO_ASSIGN:-1}"
     "$PROJECT_ROOT/run_temporal_local" > "$LOG_DIR/temporal-starter.log" 2>&1 &
     TEMPORAL_STARTER_PID=$!
     echo "Starting local Temporal services (log: $LOG_DIR/temporal-starter.log)"
     temporal_ready=0
-    for ((attempt = 1; attempt <= 40; attempt++)); do
+    for ((attempt = 1; attempt <= 180; attempt++)); do
         if grep -q 'Temporal development server, worker and dispatcher started' "$LOG_DIR/temporal-starter.log"; then
             temporal_ready=1
             break
@@ -162,10 +168,10 @@ if command -v temporal >/dev/null 2>&1; then
     echo 'Temporal UI: http://localhost:8233'
 else
     if [[ "${TEMPORAL_RETURN_AUTO_ASSIGN:-0}" == "1" ]]; then
-        echo 'Temporal automatic assignment is enabled, but the Temporal CLI was not found.' >&2
+        echo 'Temporal automatic assignment is enabled, but Docker is unavailable and the Temporal CLI was not found.' >&2
         exit 1
     fi
-    echo 'Temporal CLI not found; install it to start local transaction workflows.'
+    echo 'Start Docker or install the Temporal CLI to start local transaction workflows.'
 fi
 
 ALWAYS_EAGER="$(uv run python - <<'PY'

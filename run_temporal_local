@@ -4,8 +4,33 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
-if ! command -v temporal >/dev/null 2>&1 || ! command -v uv >/dev/null 2>&1; then
-  echo 'Install the Temporal CLI and uv before starting the local workflow services.' >&2
+if ! command -v uv >/dev/null 2>&1; then
+  echo 'Install uv before starting the local workflow services.' >&2
+  exit 1
+fi
+
+backend="${TEMPORAL_LOCAL_BACKEND:-auto}"
+docker_available=0
+if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  docker_available=1
+fi
+if [[ "$backend" == auto ]]; then
+  if [[ "$docker_available" == 1 ]]; then
+    backend=docker
+  else
+    backend=cli
+  fi
+fi
+if [[ "$backend" == docker && "$docker_available" != 1 ]]; then
+  echo 'Docker with Compose must be installed and running.' >&2
+  exit 1
+fi
+if [[ "$backend" == cli ]] && ! command -v temporal >/dev/null 2>&1; then
+  echo 'Start Docker or install the Temporal CLI to run the development server.' >&2
+  exit 1
+fi
+if [[ "$backend" != docker && "$backend" != cli ]]; then
+  echo 'TEMPORAL_LOCAL_BACKEND must be auto, docker or cli.' >&2
   exit 1
 fi
 
@@ -15,8 +40,9 @@ export TEMPORAL_ADDRESS=127.0.0.1:7233
 mkdir -p "$ROOT_DIR/logs"
 uv run python manage.py migrate --noinput
 
-temporal server start-dev --db-filename "$ROOT_DIR/logs/temporal-dev.sqlite" > "$ROOT_DIR/logs/temporal-server.log" 2>&1 &
-server_pid=$!
+server_pid=''
+docker_started=0
+compose=(docker compose --project-name rentalution-temporal-dev -f "$ROOT_DIR/docker-compose.temporal.yml")
 worker_pid=''
 dispatcher_pid=''
 cleanup() {
@@ -26,8 +52,22 @@ cleanup() {
     fi
   done
   wait || true
+  if [[ "$docker_started" == 1 ]]; then
+    "${compose[@]}" stop temporal >/dev/null || true
+  fi
 }
 trap cleanup EXIT INT TERM
+
+if [[ "$backend" == docker ]]; then
+  existing_container="$("${compose[@]}" ps --status running -q temporal)"
+  "${compose[@]}" up -d temporal
+  if [[ -z "$existing_container" ]]; then
+    docker_started=1
+  fi
+else
+  temporal server start-dev --db-filename "$ROOT_DIR/logs/temporal-dev.sqlite" > "$ROOT_DIR/logs/temporal-server.log" 2>&1 &
+  server_pid=$!
+fi
 
 if ! uv run python - <<'PY'
 import socket
@@ -45,7 +85,7 @@ PY
 then
   exit 1
 fi
-if ! kill -0 "$server_pid" 2>/dev/null; then
+if [[ "$backend" == cli ]] && ! kill -0 "$server_pid" 2>/dev/null; then
   echo 'Temporal server stopped. Check logs/temporal-server.log.' >&2
   exit 1
 fi
@@ -59,9 +99,15 @@ fi
 uv run python manage.py dispatch_temporal_events "${dispatcher_args[@]}" > "$ROOT_DIR/logs/temporal-dispatcher.log" 2>&1 &
 dispatcher_pid=$!
 
-echo 'Temporal development server, worker and dispatcher started. Press Ctrl-C to stop them.'
+echo "Temporal development server, worker and dispatcher started ($backend). Press Ctrl-C to stop them."
 echo "Logs are in $ROOT_DIR/logs/temporal-*.log"
-while kill -0 "$server_pid" 2>/dev/null && kill -0 "$worker_pid" 2>/dev/null && kill -0 "$dispatcher_pid" 2>/dev/null; do
+while kill -0 "$worker_pid" 2>/dev/null && kill -0 "$dispatcher_pid" 2>/dev/null; do
+  if [[ "$backend" == cli ]] && ! kill -0 "$server_pid" 2>/dev/null; then
+    break
+  fi
+  if [[ "$backend" == docker && -z "$("${compose[@]}" ps --status running -q temporal)" ]]; then
+    break
+  fi
   sleep 2
 done
 echo 'A Temporal process stopped. Check the logs.' >&2

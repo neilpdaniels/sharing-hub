@@ -25,13 +25,15 @@ The return workflow can take ownership of an individual active booking through `
 
 `RentalAgreementWorkflow` tracks an agreed transaction before borrower confirmation, sends the lender one notification per expired confirmation deadline, and wakes when agreement fields change. Django continues to validate both parties' actions. The same automatic assignment switch queues eligible agreements, or run `assign_temporal_agreement TRANSACTION_ID` for a local booking. Agreement and return are currently separate Temporal executions; enquiry, checkout, and manual dispute settlement are not yet orchestrated by Temporal.
 
-For local development, install the Temporal CLI and run `./run_temporal_local` in a terminal. It migrates the local database and starts a persistent development server, worker and dispatcher. Assign an active booking in another terminal:
+For local development, start Docker and run `./run_temporal_local` in a terminal. It migrates the local database and starts the Temporal development server in Docker, plus a local worker and dispatcher. Alternatively, install the Temporal CLI and set `TEMPORAL_LOCAL_BACKEND=cli`. Assign an active booking in another terminal:
 
 ```bash
 uv run python manage.py assign_temporal_return TRANSACTION_ID --settings=rentalution.settings.local
 ```
 
 Set `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE` and `TEMPORAL_TASK_QUEUE` to override the local defaults. Assignment is explicit unless automatic adoption is enabled, and the dispatcher must stay running. Run the development server with persistent storage if workflows must survive a restart. The production Compose file contains optional worker and dispatcher services under the `temporal` profile. Production deployment also needs a persistent Temporal service, private connectivity and operational monitoring.
+
+Docker stores its development workflow history in the `rentalution-temporal-dev_temporal_dev_data` volume. The CLI backend stores its separate history in `logs/temporal-dev.sqlite`. Select the same backend when restarting if you want to see the same history. These are development servers; production needs a persistent Temporal service.
 
 The local Django settings run Celery eagerly and skip Celery beat. When started through `./run_rentalution`, the local dispatcher adopts eligible agreements and returns automatically. A standalone `./run_temporal_local` uses explicit assignment unless `TEMPORAL_RETURN_AUTO_ASSIGN=1` is set. In production, set `COMPOSE_PROFILES=temporal` and configure `TEMPORAL_ADDRESS` to a reachable persistent service before enabling `TEMPORAL_RETURN_AUTO_ASSIGN=1`. The application image already installs the Temporal Python SDK through `uv.lock`.
 

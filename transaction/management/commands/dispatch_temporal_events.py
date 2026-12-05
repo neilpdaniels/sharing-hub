@@ -4,6 +4,7 @@ import time
 from datetime import timedelta
 
 from django.core.management.base import BaseCommand, CommandError
+from django.db import close_old_connections, connections
 from django.db.models import F
 from django.utils import timezone
 from temporalio.client import Client
@@ -13,6 +14,14 @@ from transaction.models import WorkflowEvent
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from transaction.temporal_workflows import RentalReturnWorkflow
+
+
+def update_event(event_id, **fields):
+    close_old_connections()
+    try:
+        return WorkflowEvent.objects.filter(pk=event_id, delivered_at__isnull=True).update(**fields)
+    finally:
+        connections.close_all()
 
 
 class Command(BaseCommand):
@@ -26,7 +35,7 @@ class Command(BaseCommand):
         if options['limit'] < 1:
             raise CommandError('--limit must be greater than zero')
         while True:
-            events = list(WorkflowEvent.objects.filter(delivered_at__isnull=True).order_by('id')[:options['limit']])
+            events = list(WorkflowEvent.objects.filter(delivered_at__isnull=True).order_by('attempts', 'id')[:options['limit']])
             if events:
                 try:
                     asyncio.run(self.deliver(events))
@@ -73,12 +82,12 @@ class Command(BaseCommand):
                     raise ValueError(f'Unknown workflow event type: {event.event_type}')
             except Exception as exc:
                 failures += 1
-                await sync_to_async(WorkflowEvent.objects.filter(pk=event.pk, delivered_at__isnull=True).update)(
+                await sync_to_async(update_event)(event.pk,
                     attempts=F('attempts') + 1, last_error=str(exc)[:2000],
                 )
                 self.stderr.write(f'Event {event.event_id} failed: {exc}')
                 continue
-            await sync_to_async(WorkflowEvent.objects.filter(pk=event.pk, delivered_at__isnull=True).update)(
+            await sync_to_async(update_event)(event.pk,
                 attempts=F('attempts') + 1, delivered_at=timezone.now(), last_error='',
             )
             self.stdout.write(f'Delivered event {event.event_id}')

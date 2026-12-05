@@ -120,7 +120,9 @@ def settle_return_deposit(transaction_id: int) -> str:
         raise RuntimeError('Stripe did not confirm the full deposit amount was returned')
     with db_transaction.atomic():
         txn = Transaction.objects.select_for_update().get(pk=transaction_id)
-        if txn.temporal_return_owned and txn.return_auto_resolved_at and txn.deposit_status == txn.DEPOSIT_PENDING:
+        if (txn.temporal_return_owned and txn.return_auto_resolved_at
+                and txn.transaction_status == txn.RENTAL_RETURNED_DEPOSIT_PENDING
+                and txn.deposit_status == txn.DEPOSIT_PENDING):
             txn.deposit_status = txn.DEPOSIT_RETURNED_FULL
             txn.prev_transaction_status = txn.transaction_status
             txn.transaction_status = txn.RENTAL_PROCESS_COMPLETED_NO_FEEDBACK

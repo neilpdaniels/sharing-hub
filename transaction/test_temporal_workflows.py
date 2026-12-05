@@ -7,7 +7,7 @@ from django.db import close_old_connections, connection, transaction as db_trans
 from django.test import SimpleTestCase, TransactionTestCase
 from django.utils import timezone
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from datetime import timedelta
 
 from temporalio.testing import WorkflowEnvironment
@@ -178,6 +178,36 @@ class RentalReturnDatabaseIntegrationTests(TransactionTestCase):
         txn.refresh_from_db()
         self.assertEqual(txn.transaction_status, Transaction.RENTAL_PROCESS_COMPLETED_NO_FEEDBACK)
         self.assertEqual(txn.deposit_status, Transaction.DEPOSIT_RETURNED_FULL)
+
+    def test_assignment_dispatch_and_worker_process_a_booking(self):
+        from transaction.management.commands.assign_temporal_return import assign_return
+        from transaction.management.commands.dispatch_temporal_events import Command
+
+        txn = self._booking(0)
+        txn.temporal_return_owned = False
+        txn.save(update_fields=['temporal_return_owned', 'amended'])
+        self.assertTrue(assign_return(txn.pk))
+        event = txn.workflow_events.get(event_type='return.workflow.start')
+
+        async def run_workflow():
+            async with await WorkflowEnvironment.start_time_skipping() as environment:
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    async with Worker(
+                        environment.client, task_queue='rentalution-observer',
+                        workflows=[RentalReturnWorkflow],
+                        activities=[prepare_return_warning, begin_return_resolution, settle_return_deposit],
+                        activity_executor=executor,
+                    ):
+                        with patch('transaction.management.commands.dispatch_temporal_events.Client.connect',
+                                   new_callable=AsyncMock, return_value=environment.client):
+                            await Command().deliver([event])
+                        return await environment.client.get_workflow_handle(f'rental-return-{txn.pk}').result()
+
+        self.assertEqual(asyncio.run(run_workflow()), 'done')
+        event.refresh_from_db()
+        txn.refresh_from_db()
+        self.assertIsNotNone(event.delivered_at)
+        self.assertEqual(txn.transaction_status, Transaction.RENTAL_PROCESS_COMPLETED_NO_FEEDBACK)
 
     @patch('transaction.stripe_connect.stripe_connect_service.resolve_deposit_hold')
     def test_worker_retries_stripe_failure_before_finishing(self, resolve):

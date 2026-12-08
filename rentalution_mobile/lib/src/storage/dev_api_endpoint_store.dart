@@ -12,6 +12,9 @@ class DevApiEndpointStore {
 
   Future<String> getBaseUrl() async {
     if (!isAvailable) return AppConfig.baseUrl;
+    if (AppConfig.devApiBaseUrlOverride.isNotEmpty) {
+      return AppConfig.devApiBaseUrlOverride;
+    }
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString(_key) ?? AppConfig.baseUrl;
   }

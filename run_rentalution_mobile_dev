@@ -11,13 +11,112 @@ fi
 
 cd "$ROOT_DIR/rentalution_mobile"
 
-PLATFORM="${1:-android}"
+usage() {
+  cat <<'EOF'
+Usage: ./run_rentalution_mobile_dev [android|ios] [--tailscale] [Flutter options]
+
+Options:
+  --tailscale  Connect to this development server through its Tailscale
+               MagicDNS name. Set TAILSCALE_HOST to override neil-laptop.
+  -h, --help   Show this help.
+
+Examples:
+  ./run_rentalution_mobile_dev android --tailscale
+  ./run_rentalution_mobile_dev ios --tailscale
+  TAILSCALE_HOST=dev-server ./run_rentalution_mobile_dev ios --tailscale
+EOF
+}
+
+PLATFORM="android"
+USE_TAILSCALE=false
+declare -a forwarded_args=()
+
+choose_option() {
+  local prompt="$1"
+  shift
+  local -a labels=("$@")
+  local choice index
+
+  echo
+  for index in "${!labels[@]}"; do
+    printf '  %d) %s\n' "$((index + 1))" "${labels[$index]}"
+  done
+  echo '  q) Cancel'
+
+  while true; do
+    read -r -p "$prompt" choice
+    if [[ "$choice" == 'q' || "$choice" == 'Q' ]]; then
+      exit 0
+    fi
+    if [[ "$choice" =~ ^[0-9]+$ ]] && ((choice >= 1 && choice <= ${#labels[@]})); then
+      REPLY="$choice"
+      return
+    fi
+    echo "Choose 1-${#labels[@]}, or q to cancel."
+  done
+}
+
+if (($# == 0)); then
+  echo 'Launch Rentalution Dev'
+  choose_option 'Platform: ' \
+    'Android emulator/device' \
+    'Apple iOS simulator/device'
+  case "$REPLY" in
+    1) PLATFORM='android' ;;
+    2) PLATFORM='ios' ;;
+  esac
+
+  choose_option 'Server: ' \
+    'This laptop over Tailscale (neil-laptop)' \
+    'Configured/default API endpoint' \
+    'Another Tailscale MagicDNS host'
+  case "$REPLY" in
+    1)
+      USE_TAILSCALE=true
+      ;;
+    2)
+      ;;
+    3)
+      read -r -p 'Tailscale MagicDNS host: ' TAILSCALE_HOST
+      if [[ -z "$TAILSCALE_HOST" ]]; then
+        echo 'A Tailscale MagicDNS host is required.' >&2
+        exit 2
+      fi
+      USE_TAILSCALE=true
+      ;;
+  esac
+fi
+
+while (($#)); do
+  case "$1" in
+    android|ios)
+      PLATFORM="$1"
+      ;;
+    --tailscale)
+      USE_TAILSCALE=true
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      forwarded_args+=("$@")
+      break
+      ;;
+    *)
+      forwarded_args+=("$1")
+      ;;
+  esac
+  shift
+done
+
 flutter_args=(run)
 case "$PLATFORM" in
   android) flutter_args+=(--flavor dev) ;;
   ios) ;;
   *)
-    echo "Usage: $0 [android|ios]"
+    usage
     exit 2
     ;;
 esac
@@ -26,6 +125,11 @@ API_BASE_URL="${API_BASE_URL:-http://neil-laptop:8000/api/v1}"
 APP_NAME="${APP_NAME:-Rentalution Dev}"
 STRIPE_CONNECT_PUBLIC_KEY="${STRIPE_CONNECT_PUBLIC_KEY:-}"
 
+if [[ "$USE_TAILSCALE" == true ]]; then
+  TAILSCALE_HOST="${TAILSCALE_HOST:-neil-laptop}"
+  API_BASE_URL="http://${TAILSCALE_HOST}:8000/api/v1"
+fi
+
 if [[ -z "$STRIPE_CONNECT_PUBLIC_KEY" ]]; then
   echo "STRIPE_CONNECT_PUBLIC_KEY is not set in your shell"
   exit 1
@@ -33,7 +137,14 @@ fi
 
 echo "Using API_BASE_URL=$API_BASE_URL"
 
+declare -a endpoint_override_define=()
+if [[ "$USE_TAILSCALE" == true ]]; then
+  endpoint_override_define+=("--dart-define=DEV_API_BASE_URL_OVERRIDE=$API_BASE_URL")
+fi
+
 flutter "${flutter_args[@]}" \
   --dart-define=APP_NAME="$APP_NAME" \
   --dart-define=API_BASE_URL="$API_BASE_URL" \
-  --dart-define=STRIPE_PUBLISHABLE_KEY="$STRIPE_CONNECT_PUBLIC_KEY"
+  --dart-define=STRIPE_PUBLISHABLE_KEY="$STRIPE_CONNECT_PUBLIC_KEY" \
+  "${endpoint_override_define[@]}" \
+  "${forwarded_args[@]}"

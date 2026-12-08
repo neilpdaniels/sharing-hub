@@ -9,7 +9,7 @@ Run these commands from the repository root unless stated otherwise. The scripts
 | `./run_rentalution` | Starts the local Django server and, when Celery is not eager, the Celery worker, Celery beat, and Flower. It can optionally start and configure Stripe CLI’s test webhook listener. Existing matching processes are stopped first. | `./run_rentalution` |
 | `./run_rentalution_local` | Local Django/Celery launcher with the same current behavior as `run_rentalution`. | `./run_rentalution_local` |
 | `./run_rentalution_mobile` | Starts the Flutter mobile app using the `dev` flavor. Displays a numbered device menu for connected USB Android devices, wireless Android devices, and Linux desktop. | `./run_rentalution_mobile` |
-| `./run_rentalution_mobile_dev` | Starts the Flutter app using the `dev` flavor without a device menu. Loads `.rentalution_mobile.dev.env` when present and defaults to the MagicDNS host `neil-laptop` when `API_BASE_URL` is not set. | `./run_rentalution_mobile_dev` |
+| `./run_rentalution_mobile_dev` | Opens a platform/server picker, then starts the Flutter app. Loads `.rentalution_mobile.dev.env` when present; use `--tailscale` for a non-interactive MagicDNS launch. | `./run_rentalution_mobile_dev [android|ios] [--tailscale]` |
 | `./run_rentalution_mobile_prod` | Starts the Flutter app using the `prod` flavor in release mode. Loads `.rentalution_mobile.prod.env` when present and defaults to `https://rentalution.co.uk/api/v1`. | `./run_rentalution_mobile_prod` |
 | `./run_temporal_local` | Starts a persistent local Temporal development server, worker and event dispatcher. Uses Docker when available, or the Temporal CLI, and requires uv. `./run_rentalution` starts these automatically. | `./run_temporal_local` |
 | `./build_rentalution_mobile` | Builds the production Android App Bundle, iOS IPA, or both for store testing. Loads `.rentalution_mobile.prod.env` and securely prompts for `STRIPE_CONNECT_PUBLIC_KEY` if needed. | `./build_rentalution_mobile [android|ios|both]` |
@@ -46,6 +46,31 @@ For the first install, `run_rentalution_mobile` and
 `run_rentalution_mobile_dev` default to the MagicDNS hostname `neil-laptop` if
 `API_BASE_URL` is unset. Override it from the environment or
 `.rentalution_mobile.dev.env` when you need a different server.
+
+### Running an emulator or Apple simulator over Tailscale
+
+Start Django on the development laptop with `./run_rentalution`, then on the
+MacBook launch either simulator build through the laptop's MagicDNS name:
+
+```bash
+./run_rentalution_mobile_dev android --tailscale
+./run_rentalution_mobile_dev ios --tailscale
+```
+
+This forces the app to `http://neil-laptop:8000/api/v1`, taking precedence over
+both `.rentalution_mobile.dev.env` and a server address previously saved in the
+simulator. If the laptop has a different MagicDNS name, set it without editing
+a file:
+
+```bash
+TAILSCALE_HOST=your-laptop-name ./run_rentalution_mobile_dev ios --tailscale
+```
+
+Both machines must be connected to the same tailnet and its ACLs must allow the
+MacBook to reach TCP port 8000 on the development laptop. The iOS development
+configuration permits plain HTTP for `neil-laptop`; for another MagicDNS name,
+use HTTPS or add that exact development hostname to the iOS transport-security
+exceptions. Use HTTPS for any server that is not under your control.
 
 ### Stripe test webhooks
 

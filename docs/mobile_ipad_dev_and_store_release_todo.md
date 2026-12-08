@@ -30,7 +30,9 @@ This is the single checklist for launching Rentalution on a physical iPad in dev
 
 ### Launch it
 
-The repository helper `run_rentalution_mobile_dev` uses `--flavor dev`, which is configured for Android only. Do **not** use it for iOS until iOS dev/prod schemes have been added. Use the default Runner scheme instead:
+The repository helper uses the Android `dev` flavor only for Android; its iOS
+mode uses the default Runner scheme. For a local-network endpoint, use Flutter
+directly:
 
 ```bash
 cd /path/to/rentalution/rentalution_mobile
@@ -43,6 +45,10 @@ flutter run -d <ipad-device-id> \
 ```
 
 - [ ] Replace `<ipad-device-id>` with the ID listed by `flutter devices` and `<LAN-IP>` with the actual development-server address.
+- [ ] For a development server on another machine in the same tailnet, start
+  Django there and use `./run_rentalution_mobile_dev ios --tailscale` on the
+  MacBook. This targets `neil-laptop` by default; set `TAILSCALE_HOST` if that
+  machine has another MagicDNS name.
 - [ ] Sign in, test image/video upload, location, biometrics, push registration, and the Stripe test-card journey on the actual iPad.
 - [ ] Keep the terminal running for hot reload (`r`) and hot restart (`R`). Stop it with `q` when done.
 - [ ] Later: add an explicit iOS `dev` scheme/bundle ID (for example `com.rentalution.mobile.dev`) and an Xcode build phase that selects the matching Firebase plist. This avoids a development build overwriting the production app on the same iPad.

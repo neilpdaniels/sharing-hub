@@ -10,6 +10,13 @@ class AppConfig {
     defaultValue: 'http://neil-laptop:8000/api/v1',
   );
 
+  // Used by the Tailscale development launcher to take precedence over a
+  // server address previously saved in the simulator's local storage.
+  static const String devApiBaseUrlOverride = String.fromEnvironment(
+    'DEV_API_BASE_URL_OVERRIDE',
+    defaultValue: '',
+  );
+
   static String websiteBaseUrlFor(String apiBaseUrl) {
     final uri = Uri.parse(apiBaseUrl);
     final segments = uri.pathSegments;

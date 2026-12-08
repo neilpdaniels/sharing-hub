@@ -67,7 +67,7 @@ if (($# == 0)); then
   esac
 
   choose_option 'Server: ' \
-    'This laptop over Tailscale (neil-laptop)' \
+    'Django server at neil-laptop (Tailscale)' \
     'Configured/default API endpoint' \
     'Another Tailscale MagicDNS host'
   case "$REPLY" in
@@ -137,14 +137,21 @@ fi
 
 echo "Using API_BASE_URL=$API_BASE_URL"
 
-declare -a endpoint_override_define=()
+declare -a launch_args=(
+  "${flutter_args[@]}"
+  "--dart-define=APP_NAME=$APP_NAME"
+  "--dart-define=API_BASE_URL=$API_BASE_URL"
+  "--dart-define=STRIPE_PUBLISHABLE_KEY=$STRIPE_CONNECT_PUBLIC_KEY"
+)
+
 if [[ "$USE_TAILSCALE" == true ]]; then
-  endpoint_override_define+=("--dart-define=DEV_API_BASE_URL_OVERRIDE=$API_BASE_URL")
+  launch_args+=("--dart-define=DEV_API_BASE_URL_OVERRIDE=$API_BASE_URL")
 fi
 
-flutter "${flutter_args[@]}" \
-  --dart-define=APP_NAME="$APP_NAME" \
-  --dart-define=API_BASE_URL="$API_BASE_URL" \
-  --dart-define=STRIPE_PUBLISHABLE_KEY="$STRIPE_CONNECT_PUBLIC_KEY" \
-  "${endpoint_override_define[@]}" \
-  "${forwarded_args[@]}"
+# Bash 3.2 (the macOS system Bash) treats an empty array as unset with
+# `set -u`. Only expand the optional forwarded arguments if there are any.
+if [[ -n "${forwarded_args[0]+present}" ]]; then
+  launch_args+=("${forwarded_args[@]}")
+fi
+
+flutter "${launch_args[@]}"

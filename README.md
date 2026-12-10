@@ -15,6 +15,15 @@ Run these commands from the repository root unless stated otherwise. The scripts
 | `./run_payout_browser_tests` | Installs Playwright Chromium if needed, then runs real-browser website payout-gate regression tests against a disposable Django database. | `./run_payout_browser_tests` |
 | `./run_mobile_integration_tests` | Runs Flutter integration tests on a selected emulator/device; set `FLUTTER_DEVICE_ID` to avoid an interactive device choice. | `FLUTTER_DEVICE_ID=<device-id> ./run_mobile_integration_tests` |
 
+### Catalogue Transfer
+
+| Command | Purpose | Usage |
+| --- | --- | --- |
+| `export_catalogue_hierarchy` | Exports production categories, reusable products, taxonomy settings, tags, and images to a ZIP. Excludes users, listings, and transactions. | `uv run python manage.py export_catalogue_hierarchy --settings=rentalution.settings.production --output=/tmp/rentalution-catalogue.zip` |
+| `import_catalogue_hierarchy` | Upserts that ZIP into a local SQLite database without deleting local data. Production and remote databases are refused. | `uv run python manage.py import_catalogue_hierarchy /path/to/rentalution-catalogue.zip --settings=rentalution.settings.local` |
+
+See [docs/catalogue-hierarchy-transfer.md](docs/catalogue-hierarchy-transfer.md) for the production-to-laptop workflow.
+
 ### Mobile Wrappers
 
 | Script | Purpose | Usage |

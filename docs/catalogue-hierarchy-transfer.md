@@ -4,17 +4,29 @@ The export/import commands copy the production category tree and reusable catalo
 
 ## Export from production
 
-Run on the production Django environment with production settings and a writable output path:
+First deploy the `main` change that adds `export_catalogue_hierarchy` (commit `126b1dc`) to production. The command runs inside the web container, so `uv` does not need to be installed on the Docker host.
+
+SSH to the production Docker host and change to the deployment directory containing `docker-compose.yml`, `docker-compose.prod.yml`, and `.env`. Run:
 
 ```bash
-uv run python manage.py export_catalogue_hierarchy --settings=rentalution.settings.production --output=/tmp/rentalution-catalogue.zip
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec web \
+  python manage.py export_catalogue_hierarchy \
+  --settings=rentalution.settings.production \
+  --output=/tmp/rentalution-catalogue.zip
 ```
 
-Copy `/tmp/rentalution-catalogue.zip` to the development laptop using the normal secure file transfer for that environment.
+Copy the archive out of the container onto the Docker host, in the current deployment directory:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml cp \
+  web:/tmp/rentalution-catalogue.zip ./rentalution-catalogue.zip
+```
+
+Transfer `rentalution-catalogue.zip` from the Docker host to the development laptop using your normal secure file transfer.
 
 ## Import to local SQLite
 
-From the repository root on the laptop:
+From the repository root on the laptop, with the archive at the indicated path:
 
 ```bash
 uv run python manage.py migrate --settings=rentalution.settings.local
